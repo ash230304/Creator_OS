@@ -42,6 +42,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class ProjectService {
 
+    private final com.creatoros.common.MediaCleanup cleanup;
+    private final com.creatoros.video.repository.VideoRepository videos;
     private final ProjectRepository projectRepository;
 
     // ── CREATE ───────────────────────────────────────────────────────────────
@@ -117,6 +119,7 @@ public class ProjectService {
         UUID userId = SecurityUtils.getCurrentUserId();
 
         Project project = findOwnedProjectOrThrow(projectId, userId);
+        videos.findAllByProjectIdOrderByCreatedAtDesc(projectId).forEach(cleanup::afterDeletion);
         projectRepository.delete(project);
 
         // Cascade: DB's ON DELETE CASCADE will also delete:

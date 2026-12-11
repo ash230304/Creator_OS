@@ -1,0 +1,28 @@
+.budget,.planner,.modal {background:#131416;border:1px solid #303236;border-radius:14px;color:#eee;padding:22px;font-size:14px}
+.budget,.row,.item {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.budget {justify-content:space-between;margin-bottom:28px}
+.budget label {display:grid;gap:6px;font-size:13px}
+.budget progress {width:140px;height:7px;accent-color:var(--accent)}
+.budget a,.item small {color:var(--accent)}
+.budget p,.planner p,.modal p {color:#aaaeb8;font-size:13px;line-height:1.55}
+.planner {margin:34px 0}
+.row h2,.item div {flex:1;min-width:150px;overflow-wrap:anywhere}
+.planner h2,.modal h2 {font-size:19px;letter-spacing:-.03em}
+.planner p {margin:10px 0}
+.item {padding:18px 0;border-top:1px solid #303236}
+.item h3 {margin-top:6px;font-size:16px}
+.modal {margin:auto;width:min(580px,95vw);max-height:90dvh;overflow:auto}
+.modal::backdrop {background:#000a;backdrop-filter:blur(5px)}
+.form,.form label {display:grid;gap:12px}
+.form {margin-block:12px}
+.form label {gap:6px;font-size:13px;flex:1}
+.form input,.form textarea,.form select,.planner select {color:#eee;background:#202124;padding:10px;border:1px solid #414247;border-radius:6px;max-width:100%;min-width:0;line-height:1.5}
+.form textarea {resize:vertical}
+.form input,.form textarea {width:100%}
+.prompter {width:min(1100px,96vw);margin:auto;padding:22px;color:#eee;background:#121315;border:1px solid #35373a;border-radius:15px}
+.prompter textarea {width:100%;padding:12px;background:#1d2024;color:#eee;margin-block:14px}
+.prompter .row {margin-bottom:12px;font-size:14px}
+.reader {background:#050506;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;height:50dvh;padding:17dvh 5% 27dvh;line-height:1.45;font-weight:600;border-left:4px solid var(--accent)}
+.planner>.row select,.form>.row select {width:auto}
+.prompter input,.studio input[type=checkbox] {width:auto}
+.form .row label select {width:100%}

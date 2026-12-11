@@ -51,6 +51,30 @@ public class ProcessingService {
     private final ProcessingJobRepository jobRepository;
     private final VideoRepository         videoRepository;
     private final AsyncPipelineRunner     asyncPipelineRunner;
+    private final com.creatoros.ai.CloudBudget budget;
+    private final com.creatoros.transcription.repository.VideoTranscriptRepository transcripts;
+    private final JobStatusService jobStatusService;
+
+    // Single application instance. Reuse saved transcripts and successful cuts on restart.
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    public void recover() {
+        for (var job : jobRepository.findByCompletedAtIsNull()) dispatch(job.getId(),job.getVideo().getId());
+    }
+
+    private void dispatch(UUID jobId, UUID videoId) {
+        try {
+            asyncPipelineRunner.run(jobId, videoId);
+        } catch (org.springframework.core.task.TaskRejectedException e) {
+            jobStatusService.failJob(jobId, videoId, "Queue full. Please retry shortly.");
+        }
+    }
+
+    @Transactional(readOnly=true)
+    public JobResponse latest(UUID videoId) {
+        videoRepository.findByIdAndProjectUserId(videoId, SecurityUtils.getCurrentUserId())
+                .orElseThrow(() -> new ResourceNotFoundException("Video unavailable"));
+        return jobRepository.findTopByVideoIdOrderByCreatedAtDesc(videoId).map(JobResponse::from).orElse(null);
+    }
 
     // ── CREATE JOB (synchronous — returns to client immediately) ─────────────
 
@@ -63,10 +87,14 @@ public class ProcessingService {
         UUID userId = SecurityUtils.getCurrentUserId();
 
         // 1. Verify video ownership
-        Video video = videoRepository.findByIdAndProjectUserId(videoId, userId)
+        Video video = videoRepository.findLockedByIdAndProjectUserId(videoId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Video not found: " + videoId));
 
         // 2. Create job row in DB (status = QUEUED)
+        var current = jobRepository.findTopByVideoIdOrderByCreatedAtDesc(videoId);
+        if (current.isPresent() && current.get().getStatus() != ProcessingJob.Status.FAILED
+                && current.get().getStatus() != ProcessingJob.Status.PARTIAL) return JobResponse.from(current.get());
+        if (transcripts.findByVideoId(videoId).isEmpty()) budget.requireEnabled(userId);
         ProcessingJob job = ProcessingJob.builder()
                 .video(video)
                 .status(ProcessingJob.Status.QUEUED)
@@ -85,7 +113,7 @@ public class ProcessingService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                asyncPipelineRunner.run(jobId, videoId);
+                dispatch(jobId, videoId);
             }
         });
 
@@ -101,12 +129,8 @@ public class ProcessingService {
      */
     @Transactional(readOnly = true)
     public JobResponse getJobStatus(UUID jobId) {
-        ProcessingJob job = jobRepository.findById(jobId)
+        ProcessingJob job = jobRepository.findByIdAndVideoProjectUserId(jobId, SecurityUtils.getCurrentUserId())
                 .orElseThrow(() -> new ResourceNotFoundException("Job not found: " + jobId));
-
-        // TODO: add ownership check — verify job's video belongs to current user
-        // For now: if you know the jobId (UUID), you can poll it.
-        // V2: join through video → project → user to enforce ownership.
 
         return JobResponse.from(job);
     }

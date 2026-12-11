@@ -53,13 +53,14 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class VideoService {
 
+    private final com.creatoros.common.MediaCleanup cleanup;
     private final VideoRepository   videoRepository;
     private final ProjectRepository projectRepository;
 
     @Value("${storage.local.base-path:./uploads}")
     private String storagePath;
 
-    private static final String UPLOAD_DIR = "uploads/videos/";
+    private static final String UPLOAD_DIR = "videos/";
     private static final List<String> ALLOWED_MIME_TYPES = List.of(
             "video/mp4", "video/quicktime", "video/x-msvideo",
             "video/x-matroska", "video/webm"
@@ -92,18 +93,34 @@ public class VideoService {
         }
 
         // 3. Derive safe storage path (UUID-based, no user-supplied filename in path)
-        String extension   = getExtension(file.getOriginalFilename());
+        String extension = switch (mimeType) {
+            case "video/quicktime" -> "mov";
+            case "video/webm" -> "webm";
+            case "video/x-msvideo" -> "avi";
+            case "video/x-matroska" -> "mkv";
+            default -> "mp4";
+        };
         String storageName = UUID.randomUUID() + "." + extension;
         String storagePath = UPLOAD_DIR + storageName;
 
         // 4. Save file to disk
         saveFileToDisk(file, storagePath);
+        Path savedPath = Path.of(this.storagePath).resolve(storagePath);
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    public void afterCompletion(int status) {
+                        if (status != STATUS_COMMITTED) savedPath.toFile().delete();
+                    }
+                });
+        double length = com.creatoros.common.MediaTools.duration(savedPath);
+        project.updateStatus(Project.Status.UPLOADED);
 
         // 5. Persist video metadata
         Video video = Video.builder()
                 .project(project)
                 .originalFilename(file.getOriginalFilename())
                 .storagePath(storagePath)
+                .durationSeconds(java.math.BigDecimal.valueOf(length))
                 .fileSizeBytes(file.getSize())
                 .mimeType(mimeType)
                 .status(Video.Status.UPLOADED)
@@ -147,19 +164,7 @@ public class VideoService {
         Video video = videoRepository.findByIdAndProjectUserId(videoId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Video not found: " + videoId));
 
-        // Delete from filesystem (best-effort — don't fail if file missing)
-        // Resolve relative paths against the configured base path so delete works
-        // regardless of the working directory at startup.
-        try {
-            Path filePath = Paths.get(video.getStoragePath());
-            if (!filePath.isAbsolute()) {
-                filePath = Paths.get(storagePath).resolve(video.getStoragePath()).normalize();
-            }
-            Files.deleteIfExists(filePath);
-        } catch (IOException e) {
-            log.warn("Could not delete video file {}: {}", video.getStoragePath(), e.getMessage());
-        }
-
+        cleanup.afterDeletion(video);
         videoRepository.delete(video);
         log.info("Video {} deleted by user {}", videoId, userId);
     }
@@ -168,7 +173,7 @@ public class VideoService {
 
     private void saveFileToDisk(MultipartFile file, String storagePath) {
         try {
-            Path destination = Paths.get(storagePath);
+            Path destination = Paths.get(this.storagePath).resolve(storagePath);
             Files.createDirectories(destination.getParent());
             Files.copy(file.getInputStream(), destination, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
@@ -177,8 +182,4 @@ public class VideoService {
         }
     }
 
-    private String getExtension(String filename) {
-        if (filename == null || !filename.contains(".")) return "mp4";
-        return filename.substring(filename.lastIndexOf('.') + 1).toLowerCase();
-    }
 }

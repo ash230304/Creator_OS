@@ -9,8 +9,8 @@ export interface Project {
   id: string;
   name: string;
   description: string | null;
-  platform: 'INSTAGRAM_REEL' | 'YOUTUBE_SHORT' | 'TIKTOK' | 'TWITTER' | 'LINKEDIN';
-  status: 'DRAFT' | 'ACTIVE' | 'ARCHIVED';
+  platform: 'INSTAGRAM_REEL' | 'YOUTUBE_SHORT' | 'TIKTOK' | 'GENERAL';
+  status: 'DRAFT' | 'SCRIPTED' | 'UPLOADED' | 'PROCESSED' | 'ARCHIVED';
   createdAt: string;
   updatedAt: string;
 }
@@ -54,7 +54,6 @@ export interface Video {
   id: string;
   projectId: string;
   originalFilename: string;
-  storagePath: string;
   fileSizeBytes: number | null;
   durationSeconds: number | null;
   mimeType: string | null;
@@ -66,6 +65,8 @@ export interface Video {
 // ── Processing Job types ────────────────────────────────────────────────────
 
 export type JobStatus =
+  | 'NO_HIGHLIGHTS'
+  | 'PARTIAL'
   | 'QUEUED'
   | 'EXTRACTING_AUDIO'
   | 'TRANSCRIBING'

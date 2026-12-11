@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import '../styles/globals.css';
 
 export const metadata: Metadata = {
-  title: 'CreatorOS — AI Script Generator',
+  title: 'CreatorOS — Video Studio',
   description: 'Turn your ideas into structured video scripts. Built for short-form content creators.',
 };
 

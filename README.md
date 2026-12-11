@@ -2,7 +2,7 @@
 
 > AI-powered content repurposing platform — from idea to captioned short-form clips in one pipeline.
 
-[![CI](https://github.com/YOUR_USERNAME/creatoros/actions/workflows/ci.yml/badge.svg)](https://github.com/YOUR_USERNAME/creatoros/actions)
+**Local video studio** · Run `./studio-local.sh` on the configured Mac, then open [localhost:3000](http://localhost:3000). See the [Studio guide](STUDIO.md) for setup, zero-request editing, optional Groq transcription, publishing drafts and export.
 
 ---
 
@@ -13,7 +13,7 @@
 3. You **upload raw video footage**
 4. CreatorOS runs an async pipeline:
    - Transcribes with **Whisper** (speech → timestamped text)
-   - Detects highlight segments (heuristic or LLM scoring)
+   - Detects highlight segments (heuristic scoring)
    - Cuts clips using **FFmpeg**
    - Burns captions into each clip
 5. You get **short-form clips ready to post** — from the dashboard
@@ -25,12 +25,12 @@
 | Layer | Technology |
 |---|---|
 | Backend | Spring Boot 3.2, Java 17 |
-| Database | PostgreSQL 16 + Flyway migrations |
+| Database | PostgreSQL 17 + Flyway migrations |
 | Auth | JWT (Spring Security, stateless) |
 | AI / Scripts | Provider-agnostic (OpenAI / Groq — switchable) |
-| Transcription | OpenAI Whisper |
+| Transcription | Local Faster Whisper, Groq or OpenAI |
 | Video processing | FFmpeg |
-| Storage | Local filesystem (S3-ready abstraction) |
+| Storage | Local filesystem |
 | Async jobs | Spring `@Async` with thread-pool executor |
 | Deployment | Railway / Render / Fly.io |
 | CI/CD | GitHub Actions |
@@ -44,7 +44,7 @@
 Creator
   │
   ▼ REST / JSON
-Frontend (React — Week 7)
+Frontend (Next.js + React)
   │
   ▼ REST / JSON
 Spring Boot API
@@ -56,7 +56,7 @@ Spring Boot API
   └── processing (async job runner)
   │
   ├── PostgreSQL
-  ├── File Storage (local / S3)
+  ├── File Storage (local)
   └── External APIs: LLM · Whisper
 ```
 

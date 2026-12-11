@@ -47,15 +47,18 @@ public class JobStatusService {
         if (status == ProcessingJob.Status.EXTRACTING_AUDIO) {
             videoRepository.findById(videoId).ifPresent(v -> v.updateStatus(Video.Status.PROCESSING));
         }
-        if (status == ProcessingJob.Status.COMPLETED) {
-            videoRepository.findById(videoId).ifPresent(v -> v.updateStatus(Video.Status.COMPLETED));
+        if (progress == 100) {
+            videoRepository.findById(videoId).ifPresent(v -> {
+                v.updateStatus(Video.Status.COMPLETED);
+                v.getProject().updateStatus(com.creatoros.project.entity.Project.Status.PROCESSED);
+            });
         }
     }
 
     /**
      * Mark the job and video as FAILED and store the error message.
      */
-    @Transactional
+    @org.springframework.transaction.annotation.Transactional(propagation=org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public void failJob(UUID jobId, UUID videoId, String error) {
         jobRepository.findById(jobId).ifPresent(job -> job.fail(error));
         videoRepository.findById(videoId).ifPresent(v -> v.updateStatus(Video.Status.FAILED));

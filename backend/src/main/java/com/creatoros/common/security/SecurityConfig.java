@@ -40,8 +40,7 @@ public class SecurityConfig {
     private static final String[] PUBLIC_PATHS = {
             "/api/v1/health",
             "/api/v1/auth/register",
-            "/api/v1/auth/login",
-            "/files/**"
+            "/api/v1/auth/login"
     };
 
     @Bean
@@ -55,6 +54,7 @@ public class SecurityConfig {
                     .requestMatchers(PUBLIC_PATHS).permitAll()
                     .anyRequest().authenticated()
             )
+            .exceptionHandling(e -> e.authenticationEntryPoint((req, res, ex) -> res.setStatus(401)))
             .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();

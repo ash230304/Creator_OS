@@ -51,6 +51,19 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class ScriptService {
 
+    @org.springframework.beans.factory.annotation.Value("${ai.provider}")
+    private String mode;
+
+    private ScriptContent outline(String idea, int duration) {
+        int a = duration / 3, b = 2 * a;
+        return new ScriptContent("What would change if you tried this today?",
+            java.util.List.of(
+                new ScriptContent.Section(0,a,idea,"Open on the result","Cut to the starting point"),
+                new ScriptContent.Section(a,b,"Show the first step and explain why it matters.","Close-up demonstration","Label the key step"),
+                new ScriptContent.Section(b,duration,"Compare the result with where you started.","Before and after","Hold the final frame")),
+            "Try it and share your result.");
+    }
+
     private final ScriptRepository  scriptRepository;
     private final ProjectRepository projectRepository;
     private final AiProvider        aiProvider;
@@ -82,7 +95,7 @@ public class ScriptService {
         String userPrompt   = buildUserPrompt(request.idea(), request.platform(), tone, duration);
 
         // 4. Call AI
-        String rawJson = aiProvider.chat(systemPrompt, userPrompt);
+        String rawJson = "template".equals(mode) ? serializeToJson(outline(request.idea(),duration)) : aiProvider.chat(systemPrompt, userPrompt);
 
         // 5. Parse + validate structure
         ScriptContent content = parseScriptContent(rawJson);

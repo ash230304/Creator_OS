@@ -1,4 +1,5 @@
 'use client';
+import {UsagePanel, Planner} from "../tools/Publishing";
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -8,15 +9,15 @@ import type { Project } from '@/lib/types';
 import styles from './dashboard.module.css';
 
 const PLATFORMS = [
-  'INSTAGRAM_REEL', 'YOUTUBE_SHORT', 'TIKTOK', 'LINKEDIN', 'TWITTER',
+  'INSTAGRAM_REEL', 'YOUTUBE_SHORT', 'TIKTOK', 'GENERAL',
 ] as const;
 
 const PLATFORM_LABELS: Record<string, string> = {
   INSTAGRAM_REEL: 'Instagram Reel',
   YOUTUBE_SHORT:  'YouTube Short',
   TIKTOK:         'TikTok',
-  LINKEDIN:       'LinkedIn',
-  TWITTER:        'Twitter / X',
+  GENERAL:        'General',
+
 };
 
 const PLATFORM_COLORS: Record<string, string> = {
@@ -47,7 +48,9 @@ export default function Dashboard() {
   const [newPlatform, setNewPlatform] = useState('INSTAGRAM_REEL');
   const [creating, setCreating] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
-  const email = getEmail();
+  const [email,setEmail] = useState<string|null>(null);
+  const [error,setError] = useState('');
+  useEffect(() => setEmail(getEmail()), []);
 
   useEffect(() => {
     if (!isLoggedIn()) { router.replace('/auth'); return; }
@@ -61,7 +64,7 @@ export default function Dashboard() {
           clearToken();
           router.replace('/auth');
         }
-        // Otherwise stay on dashboard and show empty state
+        setError('Could not load projects. Check the server and refresh.');
       })
       .finally(() => setLoading(false));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -76,7 +79,7 @@ export default function Dashboard() {
       setNewName('');
       setNewPlatform('INSTAGRAM_REEL');
       setShowForm(false);
-    } catch { /* error silently ignored */ }
+    } catch (e) { setError(e instanceof Error ? e.message : 'Please try again'); }
     finally { setCreating(false); }
   }
 
@@ -84,7 +87,7 @@ export default function Dashboard() {
     try {
       await api.projects.delete(id);
       setProjects(prev => prev.filter(p => p.id !== id));
-    } catch { /* error silently ignored */ }
+    } catch (e) { setError(e instanceof Error ? e.message : 'Please try again'); }
     finally { setDeleteConfirm(null); }
   }
 
@@ -106,6 +109,8 @@ export default function Dashboard() {
       </nav>
 
       <main className={styles.main}>
+        <UsagePanel/>
+        {error && <p role="alert">{error}</p>}
         {/* Header */}
         <div className={styles.header}>
           <div>
@@ -188,7 +193,7 @@ export default function Dashboard() {
                   <span className={styles.metaTag}>{PLATFORM_LABELS[project.platform] ?? project.platform}</span>
                   <span
                     className={styles.statusBadge}
-                    style={{ color: project.status === 'ACTIVE' ? 'var(--accent)' : 'var(--text-muted)' }}
+                    style={{ color: project.status === 'PROCESSED' ? 'var(--accent)' : 'var(--text-muted)' }}
                   >
                     {project.status}
                   </span>
@@ -217,6 +222,7 @@ export default function Dashboard() {
             ))}
           </div>
         )}
+        <Planner/>
       </main>
     </div>
   );

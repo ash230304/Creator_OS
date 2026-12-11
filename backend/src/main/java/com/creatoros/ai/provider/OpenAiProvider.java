@@ -49,6 +49,7 @@ import java.util.Map;
 @Component("openAiProvider")
 public class OpenAiProvider implements AiProvider {
 
+    private final com.creatoros.ai.CloudBudget budget;
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
     private final String model;
@@ -61,8 +62,9 @@ public class OpenAiProvider implements AiProvider {
             @Value("${ai.openai.model:gpt-4o-mini}") String openAiModel,
             @Value("${ai.groq.model:llama-3.1-8b-instant}") String groqModel,
             @Value("${ai.groq.base-url:https://api.groq.com/openai/v1}") String groqBaseUrl,
-            ObjectMapper objectMapper
+            com.creatoros.ai.CloudBudget budget, ObjectMapper objectMapper
     ) {
+        this.budget = budget;
         this.objectMapper = objectMapper;
 
         // Choose provider based on config
@@ -71,7 +73,7 @@ public class OpenAiProvider implements AiProvider {
         String apiKey  = useGroq ? groqKey : openAiKey;
         String baseUrl = useGroq ? groqBaseUrl : "https://api.openai.com/v1";
         this.model     = useGroq ? groqModel  : openAiModel;
-        this.providerName = useGroq
+        this.providerName = "template".equals(provider) ? "Offline template" : useGroq
                 ? "Groq (" + groqModel + ")"
                 : "OpenAI (" + openAiModel + ")";
 
@@ -105,6 +107,7 @@ public class OpenAiProvider implements AiProvider {
         );
 
         // ── Make the API call ─────────────────────────────────────────────────
+        budget.reserve(com.creatoros.common.security.SecurityUtils.getCurrentUserId(),0);
         String rawResponse = restClient.post()
                 .uri("/chat/completions")
                 .body(payload)

@@ -26,6 +26,8 @@ public interface VideoRepository extends JpaRepository<Video, UUID> {
      * All videos for a project, ordered newest first.
      * SELECT * FROM videos WHERE project_id = ? ORDER BY created_at DESC
      */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    Optional<Video> findLockedByIdAndProjectUserId(UUID id, UUID userId);
     List<Video> findAllByProjectIdOrderByCreatedAtDesc(UUID projectId);
 
     /**

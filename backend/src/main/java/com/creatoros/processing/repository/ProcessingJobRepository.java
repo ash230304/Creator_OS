@@ -32,6 +32,8 @@ public interface ProcessingJobRepository extends JpaRepository<ProcessingJob, UU
      * Used by the processing worker to pick up QUEUED jobs.
      * SELECT * FROM processing_jobs WHERE status = 'QUEUED'
      */
+    Optional<ProcessingJob> findByIdAndVideoProjectUserId(UUID id, UUID userId);
+    List<ProcessingJob> findByCompletedAtIsNull();
     List<ProcessingJob> findByStatus(ProcessingJob.Status status);
 
     /**

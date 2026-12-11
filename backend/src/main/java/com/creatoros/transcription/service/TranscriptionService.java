@@ -75,6 +75,7 @@ public class TranscriptionService {
 
     private final VideoRepository            videoRepository;
     private final VideoTranscriptRepository  transcriptRepository;
+    private final AudioParts audioParts;
     private final WhisperProvider            whisperProvider;
     private final ObjectMapper               objectMapper;
     private final TranscriptPersistenceService transcriptPersistenceService;
@@ -92,7 +93,9 @@ public class TranscriptionService {
      * @return         The saved VideoTranscript entity (for pipeline to continue)
      * @throws RuntimeException if audio extraction or transcription fails
      */
-    public VideoTranscript transcribeVideo(UUID videoId) {
+    public VideoTranscript transcribeVideo(UUID videoId, Runnable onAudioReady) {
+        var cached = transcriptRepository.findByVideoId(videoId);
+        if (cached.isPresent()) return cached.get();
         // 1. Load video
         Video video = videoRepository.findById(videoId)
                 .orElseThrow(() -> new ResourceNotFoundException("Video not found: " + videoId));
@@ -109,9 +112,10 @@ public class TranscriptionService {
         File wavFile = null;
         try {
             wavFile = extractAudioToWav(videoFilePath.toFile());
+            onAudioReady.run();
 
             // 4. Send WAV to Whisper
-            WhisperProvider.TranscriptionResult result = whisperProvider.transcribe(wavFile);
+            WhisperProvider.TranscriptionResult result = audioParts.process(videoId,wavFile);
 
             // 5. Serialize segments list to JSON string for JSONB storage
             String segmentsJson = serializeSegments(result.segments());
@@ -187,25 +191,11 @@ public class TranscriptionService {
         log.debug("Running FFmpeg: {}", String.join(" ", command));
 
         try {
-            Process process = new ProcessBuilder(command)
-                    .redirectErrorStream(true)  // merge stdout + stderr
-                    .start();
-
-            // Read output — required to prevent the process from blocking
-            String output = new String(process.getInputStream().readAllBytes());
-            int exitCode = process.waitFor();
-
-            if (exitCode != 0) {
-                log.error("FFmpeg audio extraction failed (exit {}): {}", exitCode, output);
-                throw new RuntimeException("FFmpeg audio extraction failed. Exit code: " + exitCode);
-            }
-
-            log.info("Audio extracted to {} ({} bytes)", wavFile.getName(), wavFile.length());
+            com.creatoros.common.MediaTools.run(command, 300);
             return wavFile;
-
-        } catch (IOException | InterruptedException e) {
-            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            throw new RuntimeException("Failed to run FFmpeg: " + e.getMessage(), e);
+        } catch (RuntimeException ex) {
+            wavFile.delete();
+            throw ex;
         }
     }
 

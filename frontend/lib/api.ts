@@ -1,4 +1,4 @@
-import { getToken } from './auth';
+import { getToken, clearToken } from './auth';
 import type {
   AuthResponse,
   Project,
@@ -11,19 +11,35 @@ import type {
 } from './types';
 
 const BASE = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8080') + '/api/v1';
-const FILES_BASE = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8080') + '/files';
-
-/** Build a download URL from a storage-relative path returned by the API. */
-export function fileUrl(storagePath: string): string {
-  const knownStoragePath = storagePath.replace(/\\/g, '/').match(/(?:^|\/)uploads\/(clips|captioned)\/(.+)$/);
-  const relativePath = (knownStoragePath
-    ? `${knownStoragePath[1]}/${knownStoragePath[2]}`
-    : storagePath.replace(/^\.?\/?/, '')
-  ).split('/').map(encodeURIComponent).join('/');
-  return `${FILES_BASE}/${relativePath}`;
+function checkSession(res: Response) {
+  if (res.status === 401 && getToken()) {
+    clearToken();
+    window.location.replace('/auth');
+    throw new Error('Session expired. Please sign in again.');
+  }
 }
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
+export async function media(path: string, edit?: object): Promise<Blob> {
+  const res = await fetch(BASE + path, {
+    method: edit ? 'POST' : 'GET',
+    headers: {Authorization: 'Bearer ' + getToken(), ...(edit ? {'Content-Type':'application/json'} : {})},
+    body: edit ? JSON.stringify(edit) : undefined
+  });
+  checkSession(res);
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.message || 'Media unavailable');
+  return res.blob();
+}
+
+export function saveFile(data: Blob, name: string) {
+  const href = URL.createObjectURL(data);
+  const link = document.createElement('a');
+  link.href = href;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(href), 30000);
+}
+
+export async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const token = getToken();
 
   const res = await fetch(`${BASE}${path}`, {
@@ -35,8 +51,10 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     },
   });
 
-  const data = await res.json();
-  if (!data.success) {
+  checkSession(res);
+  if (res.status === 204) return undefined as T;
+  const data = await res.json().catch(() => ({message: 'Request failed (' + res.status + ')'}));
+  if (!res.ok || !data.success) {
     throw new Error(data.message || 'Request failed');
   }
   return data.data as T;
@@ -50,8 +68,10 @@ async function upload<T>(path: string, formData: FormData): Promise<T> {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
     body: formData,
   });
-  const data = await res.json();
-  if (!data.success) {
+  checkSession(res);
+  if (res.status === 204) return undefined as T;
+  const data = await res.json().catch(() => ({message: 'Request failed (' + res.status + ')'}));
+  if (!res.ok || !data.success) {
     throw new Error(data.message || 'Upload failed');
   }
   return data.data as T;
@@ -108,7 +128,13 @@ export const api = {
       request<void>(`/videos/${videoId}`, { method: 'DELETE' }),
   },
 
+  studio: {
+    settings: () => request<{template:boolean, local:boolean}>('/studio'),
+    revisions: (id: string) => request<string[]>('/videos/' + id + '/edits'),
+    save: (id: string, edit: object) => request<void>('/videos/' + id + '/edits', {method:'POST', body:JSON.stringify(edit)}),
+  },
   processing: {
+    latest: (id: string) => request<ProcessingJob | null>('/videos/' + id + '/latest-job'),
     /** Trigger async processing pipeline for a video — returns a job */
     start: (videoId: string) =>
       request<ProcessingJob>(`/videos/${videoId}/process`, { method: 'POST' }),

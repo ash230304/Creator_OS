@@ -81,7 +81,8 @@ public class ClippingService {
      */
     @Transactional
     public int detectAndPersistClips(UUID videoId) {
-        log.info("Detecting clips for video {}", videoId);
+        var existing = clipRepository.findAllByVideoIdOrderByRankAsc(videoId);
+        if (!existing.isEmpty()) return existing.size();
 
         // 1. Load video
         Video video = videoRepository.findById(videoId)
@@ -166,6 +167,7 @@ public class ClippingService {
         }
 
         for (Clip clip : clips) {
+            if (clip.getStoragePath() != null) continue;
             try {
                 File outputFile = ffmpegService.cutClip(
                         videoFile,
@@ -206,6 +208,7 @@ public class ClippingService {
         List<Clip> clips = clipRepository.findAllByVideoIdOrderByRankAsc(videoId);
 
         for (Clip clip : clips) {
+            if (clip.getCaptionPath() != null) continue;
             if (clip.getStoragePath() == null) {
                 log.warn("Clip {} has no storage path — skipping captions", clip.getId());
                 continue;

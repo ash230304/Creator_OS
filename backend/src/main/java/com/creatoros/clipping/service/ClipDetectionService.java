@@ -29,7 +29,7 @@ import java.util.List;
  *   2. KEYWORD DENSITY:
  *      Presence of high-impact words lifts the score.
  *      Two tiers:
- *        - HOOK keywords: "secret", "never", "always", "truth", "wrong", "mistake"
+ *        - HOOK keywords: "गलती", "कभी", "राज़", "सबसे", "secret", "never", "always", "truth", "wrong", "mistake"
  *          These are strong hook signals → +0.25 per match (capped at 0.5)
  *        - ACTION keywords: "here's", "this is", "remember", "key", "biggest",
  *          "you need", "why", "how to"
@@ -88,7 +88,7 @@ public class ClipDetectionService {
 
     // Hook-level keywords — strongest highlight signal
     private static final List<String> HOOK_KEYWORDS = List.of(
-            "secret", "never", "always", "truth", "wrong", "mistake", "actually",
+            "गलती", "कभी", "राज़", "सबसे", "secret", "never", "always", "truth", "wrong", "mistake", "actually",
             "nobody", "everybody", "exactly", "critical", "dangerous", "shocking",
             "biggest", "worst", "best", "number one", "stop", "don't"
     );
@@ -184,12 +184,12 @@ public class ClipDetectionService {
     }
 
     private double hookKeywordScore(String text) {
-        long matches = HOOK_KEYWORDS.stream().filter(text::contains).count();
+        long matches = HOOK_KEYWORDS.stream().filter(k -> text.matches("(?s).*?(?<![\\p{L}\\p{M}])" + java.util.regex.Pattern.quote(k) + "(?![\\p{L}\\p{M}]).*")).count();
         return Math.min(0.50, matches * 0.25);
     }
 
     private double actionKeywordScore(String text) {
-        long matches = ACTION_KEYWORDS.stream().filter(text::contains).count();
+        long matches = ACTION_KEYWORDS.stream().filter(k -> text.matches("(?s).*?(?<![\\p{L}\\p{M}])" + java.util.regex.Pattern.quote(k) + "(?![\\p{L}\\p{M}]).*")).count();
         return Math.min(0.30, matches * 0.10);
     }
 
@@ -237,14 +237,14 @@ public class ClipDetectionService {
 
         for (ScoredSegment ss : segments) {
             double segStart = ss.segment().start();
-            double segEnd   = ss.segment().end();
+            double segEnd   = Math.min(ss.segment().end(), segStart + MAX_CLIP_DURATION);
             double segScore = ss.score();
             double duration = segEnd - segStart;
 
             boolean aboveThreshold  = segScore >= SCORE_THRESHOLD;
             boolean groupInProgress = groupStart >= 0;
             boolean wouldExceedMax  = groupInProgress
-                    && (segEnd - groupStart) > MAX_CLIP_DURATION;
+                    && (segEnd - groupStart > MAX_CLIP_DURATION || segStart - groupEnd > 1.5);
 
             if (aboveThreshold && !wouldExceedMax) {
                 // Extend (or start) the current group

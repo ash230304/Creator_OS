@@ -65,6 +65,11 @@ public class ProcessingController {
      * When status = COMPLETED → client calls GET /videos/{videoId}/clips
      * When status = FAILED    → client shows errorMessage to user
      */
+    @GetMapping("/api/v1/videos/{videoId}/latest-job")
+    public ApiResponse<JobResponse> latest(@PathVariable UUID videoId) {
+        return ApiResponse.ok(processingService.latest(videoId));
+    }
+
     @GetMapping("/api/v1/jobs/{jobId}")
     public ResponseEntity<ApiResponse<JobResponse>> getJobStatus(
             @PathVariable UUID jobId) {

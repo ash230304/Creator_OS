@@ -1,8 +1,9 @@
 'use client';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter, useParams } from 'next/navigation';
+import {Prompter} from '@/app/tools/Prompter';
 import Link from 'next/link';
-import { api, fileUrl } from '@/lib/api';
+import { api, media, saveFile } from '@/lib/api';
 import { clearToken, getEmail, isLoggedIn } from '@/lib/auth';
 import type {
   Script,
@@ -15,19 +16,21 @@ import type {
 } from '@/lib/types';
 import styles from './project.module.css';
 
-const PLATFORMS = ['INSTAGRAM_REEL', 'YOUTUBE_SHORT', 'TIKTOK', 'LINKEDIN', 'TWITTER'];
-const TONES     = ['DIRECT', 'EDUCATIONAL', 'CONVERSATIONAL', 'MOTIVATIONAL', 'STORYTELLING'];
+const PLATFORMS = ['INSTAGRAM_REEL', 'YOUTUBE_SHORT', 'TIKTOK', 'GENERAL'];
+const TONES     = ['DIRECT', 'EDUCATIONAL', 'ENTERTAINING', 'NEUTRAL', 'STORYTELLING'];
 const DURATIONS = [15, 30, 45, 60];
 
 const PLATFORM_LABELS: Record<string, string> = {
   INSTAGRAM_REEL: 'Instagram Reel',
   YOUTUBE_SHORT:  'YouTube Short',
   TIKTOK:         'TikTok',
-  LINKEDIN:       'LinkedIn',
-  TWITTER:        'Twitter / X',
+  GENERAL:        'General',
+
 };
 
 const JOB_STATUS_LABELS: Record<string, string> = {
+  NO_HIGHLIGHTS: 'No automatic highlights. Choose a range in Studio.',
+  PARTIAL: 'Some files need another render.',
   QUEUED:           'Queued',
   EXTRACTING_AUDIO: 'Extracting audio...',
   TRANSCRIBING:     'Transcribing with Whisper...',
@@ -196,7 +199,17 @@ export default function ProjectPage() {
   const router  = useRouter();
   const params  = useParams<{ id: string }>();
   const id      = params.id;
-  const email   = getEmail();
+  const [email,setEmail] = useState<string|null>(null);
+  const [settings,setSettings] = useState<{template:boolean,local:boolean}>();
+  useEffect(() => {
+    setEmail(getEmail());
+    if (new URLSearchParams(location.search).get('tab') === 'video') setTab('video');
+    api.projects.list().then(items => {
+      const project = items.find(item => item.id === id);
+      if (project) setPlatform(project.platform);
+    }).catch(() => setScriptError('Unable to load project settings.'));
+    api.studio.settings().then(setSettings).catch(() => setScriptError('Studio settings unavailable.'));
+  }, []);
 
   // ── Tab state
   const [tab, setTab] = useState<Tab>('script');
@@ -221,14 +234,14 @@ export default function ProjectPage() {
 
   // ── Processing state
   const [activeJob, setActiveJob]         = useState<ProcessingJob | null>(null);
-  const [processingVideoId, setProcessingVideoId] = useState<string | null>(null);
+
   const pollRef                           = useRef<NodeJS.Timeout | null>(null);
 
   // ── Clips tab state
   const [clips, setClips]                 = useState<Clip[]>([]);
   const [clipsLoading, setClipsLoading]   = useState(false);
   const [transcript, setTranscript]       = useState<Transcript | null>(null);
-  const [transcriptLoading, setTranscriptLoading] = useState(false);
+
   const [showTranscript, setShowTranscript] = useState(false);
 
   // ── Init ──────────────────────────────────────────────────────────────────
@@ -242,28 +255,31 @@ export default function ProjectPage() {
         setHistory(scripts);
         if (scripts.length > 0) setScript(scripts[0]);
       })
-      .catch(() => {})
+      .catch(() => setScriptError('Unable to load script history.'))
       .finally(() => setHistoryLoading(false));
 
     // Load videos
     api.videos.forProject(id)
       .then(vids => { setVideos(vids); })
-      .catch(() => {})
+      .catch(() => setUploadError('Unable to load videos.'))
       .finally(() => setVideosLoading(false));
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Load clips when switching to the clips tab (if there are completed videos)
+  const [selected,setSelected] = useState('');
+  const current = selected || videos.find(v => v.status === 'COMPLETED')?.id;
   useEffect(() => {
-    if (tab !== 'clips') return;
-    const completedVideo = videos.find(v => v.id === processingVideoId && v.status === 'COMPLETED')
-      ?? [...videos].reverse().find(v => v.status === 'COMPLETED');
-    if (!completedVideo) return;
+    if (tab !== 'clips' || !current) return;
+    let valid = true;
     setClipsLoading(true);
-    api.clips.forVideo(completedVideo.id)
-      .then(setClips)
-      .catch(() => {})
-      .finally(() => setClipsLoading(false));
-  }, [tab, videos, processingVideoId]);
+    setClips([]);
+    setTranscript(null);
+    api.clips.forVideo(current).then(data => { if (valid) setClips(data); })
+      .catch(() => { if (valid) setUploadError('Could not load clips.'); })
+      .finally(() => { if (valid) setClipsLoading(false); });
+    api.transcript.forVideo(current).then(data => { if (valid) setTranscript(data); })
+      .catch(() => { if (valid) setUploadError('Could not load the transcript.'); });
+    return () => { valid = false; };
+  }, [current,tab]);
 
   // Poll active job
   const stopPolling = useCallback(() => {
@@ -275,29 +291,22 @@ export default function ProjectPage() {
 
   const startPolling = useCallback((jobId: string, videoId: string) => {
     stopPolling();
-    setProcessingVideoId(videoId);
+
     pollRef.current = setInterval(async () => {
       try {
         const job = await api.processing.getJob(jobId);
         setActiveJob(job);
-        if (job.status === 'COMPLETED' || job.status === 'FAILED') {
+        setUploadError('');
+        if (job.progressPercent === 100 || job.status === 'FAILED') {
+          setVideos(await api.videos.forProject(id));
           stopPolling();
-          // Refresh videos list
-          api.videos.forProject(id).then(setVideos).catch(() => {});
-          if (job.status === 'COMPLETED') {
-            // Auto-switch to clips tab
+          if (job.status !== 'FAILED') {
+            setSelected(videoId);
             setTab('clips');
-            if (videoId) {
-              setClipsLoading(true);
-              api.clips.forVideo(videoId)
-                .then(setClips)
-                .catch(() => {})
-                .finally(() => setClipsLoading(false));
-            }
           }
         }
       } catch {
-        stopPolling();
+        setUploadError('Connection lost. Retrying…');
       }
     }, 3000);
   }, [id, stopPolling]);
@@ -367,29 +376,21 @@ export default function ProjectPage() {
 
   // ── Clips tab actions ─────────────────────────────────────────────────────
 
-  const loadTranscript = useCallback(async (videoId: string) => {
-    setTranscriptLoading(true);
-    try {
-      const t = await api.transcript.forVideo(videoId);
-      setTranscript(t);
-    } catch {
-      setTranscript(null);
-    } finally {
-      setTranscriptLoading(false);
-    }
-  }, []);
+  useEffect(() => {
+    const running = videos.find(v => v.status === 'QUEUED' || v.status === 'PROCESSING');
+    if (!running || pollRef.current) return;
+    let valid = true;
+    api.processing.latest(running.id).then(job => {
+      if (valid && job) { setActiveJob(job); startPolling(job.jobId, running.id); }
+    }).catch(() => setUploadError('Refresh to reconnect to processing.'));
+    return () => { valid = false; };
+  }, [videos,startPolling]);
 
-  const loadClipsForVideo = useCallback(async (videoId: string) => {
-    setClipsLoading(true);
+  async function download(clip: Clip, captions: boolean) {
     try {
-      const c = await api.clips.forVideo(videoId);
-      setClips(c);
-    } catch {
-      setClips([]);
-    } finally {
-      setClipsLoading(false);
-    }
-  }, []);
+      saveFile(await media('/clips/'+clip.id+'/media?captions='+captions), 'clip-'+clip.rank+'.mp4');
+    } catch (e) { alert(e instanceof Error ? e.message : 'Download failed'); }
+  }
 
   // ── Misc ──────────────────────────────────────────────────────────────────
 
@@ -399,7 +400,7 @@ export default function ProjectPage() {
   }
 
   const completedVideos = videos.filter(v => v.status === 'COMPLETED');
-  const isProcessing = activeJob && activeJob.status !== 'COMPLETED' && activeJob.status !== 'FAILED';
+  const isProcessing = activeJob && activeJob.progressPercent < 100 && activeJob.status !== 'FAILED';
 
   // ── Render ────────────────────────────────────────────────────────────────
 
@@ -448,6 +449,7 @@ export default function ProjectPage() {
           {tab === 'script' && (
             <>
               <div className={styles.inputStack}>
+                {settings?.template && <p style={{color:'var(--text-secondary)',fontSize:13}}>Offline outline · Uses a reusable structure. Configure an AI provider for custom scripts.</p>}
                 <div className="field">
                   <label htmlFor="idea">What&rsquo;s your idea?</label>
                   <textarea
@@ -501,8 +503,9 @@ export default function ProjectPage() {
                   disabled={generating || !idea.trim()}
                   style={{ width: '100%', padding: '12px 16px', fontSize: 'var(--text-md)' }}
                 >
-                  {generating ? 'Generating...' : 'Generate Script →'}
+                  {generating ? 'Generating...' : settings?.template ? 'Create template outline →' : 'Generate Script →'}
                 </button>
+                <Prompter key={script?.id||'custom'} initial={script?[script.content.hook,...script.content.sections.map(section=>section.dialogue),script.content.cta].join('\n\n'):idea}/>
               </div>
 
               {/* History */}
@@ -604,20 +607,21 @@ export default function ProjectPage() {
                         {v.fileSizeBytes ? formatBytes(v.fileSizeBytes) : ''}
                         {v.durationSeconds ? ` · ${formatTime(v.durationSeconds)}` : ''}
                       </div>
-                      {v.status === 'UPLOADED' && !isProcessing && (
+                      {(v.status === 'UPLOADED' || v.status === 'FAILED') && !isProcessing && (
                         <button
                           className="btn-primary"
                           style={{ marginTop: 8, width: '100%', padding: '8px 12px', fontSize: 'var(--text-sm)' }}
                           onClick={() => startProcessing(v.id)}
                         >
-                          ▶ Process Video
+                          {settings?.local ? 'Transcribe locally & find clips' : 'Process with cloud transcription'}
                         </button>
                       )}
+                      <Link className="btn-secondary" style={{display:'block',textAlign:'center',marginTop:8}} href={`/projects/${id}/studio/${v.id}`}>Edit source →</Link>
                       {v.status === 'COMPLETED' && (
                         <button
                           className="btn-secondary"
                           style={{ marginTop: 8, width: '100%', padding: '8px 12px', fontSize: 'var(--text-sm)' }}
-                          onClick={() => { setTab('clips'); loadClipsForVideo(v.id); }}
+                          onClick={() => { setSelected(v.id); setTab('clips'); }}
                         >
                           View Clips →
                         </button>
@@ -633,6 +637,7 @@ export default function ProjectPage() {
           {tab === 'clips' && (
             <div className={styles.videoPanel}>
               <h2 className={styles.panelTitle}>Clips</h2>
+              {uploadError && <p role="alert">{uploadError}</p>}
               {completedVideos.length === 0 ? (
                 <div className={styles.clipsEmpty}>
                   <p className={styles.clipsEmptyIcon}>✂️</p>
@@ -645,11 +650,13 @@ export default function ProjectPage() {
               ) : (
                 <>
                   <p className={styles.historyLabel}>SELECT VIDEO</p>
+                  {current && <Link className="btn-primary" href={`/projects/${id}/studio/${current}`}>Open editing studio →</Link>}
+                  {activeJob?.videoId === current && activeJob?.status === 'PARTIAL' && <button className="btn-secondary" onClick={() => startProcessing(current!)}>Retry missing renders</button>}
                   {completedVideos.map(v => (
                     <button
                       key={v.id}
                       className={styles.historyItem}
-                      onClick={() => { loadClipsForVideo(v.id); loadTranscript(v.id); }}
+                      onClick={() => { setSelected(v.id); }}
                     >
                       <span className={styles.historyIdea}>{v.originalFilename}</span>
                       <span className={styles.historyDate}>{new Date(v.createdAt).toLocaleDateString()}</span>
@@ -778,7 +785,7 @@ export default function ProjectPage() {
                 <div className={styles.emptyOutput}>
                   <p className={styles.emptyTitle}>No clips yet</p>
                   <p className={styles.emptyHint}>
-                    Select a processed video on the left to load its clips.
+                    Open the editing studio to select your own range.
                   </p>
                 </div>
               ) : (
@@ -812,29 +819,9 @@ export default function ProjectPage() {
                               : '⏳ Captions pending'}
                           </span>
                         </div>
-                        {clip.captionPath ? (
-                          <a
-                            href={fileUrl(clip.captionPath)}
-                            className="btn-primary"
-                            style={{ display: 'block', textAlign: 'center', marginTop: 12, padding: '8px 12px', fontSize: 'var(--text-sm)', textDecoration: 'none', borderRadius: 'var(--radius-md)' }}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            ↓ Download (with captions)
-                          </a>
-                        ) : clip.storagePath ? (
-                          <a
-                            href={fileUrl(clip.storagePath)}
-                            className="btn-secondary"
-                            style={{ display: 'block', textAlign: 'center', marginTop: 12, padding: '8px 12px', fontSize: 'var(--text-sm)', textDecoration: 'none', borderRadius: 'var(--radius-md)' }}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            ↓ Download (raw clip)
-                          </a>
-                        ) : (
-                          <p className={styles.clipPending}>Clip file not ready yet</p>
-                        )}
+                        <Link className="btn-primary" href={`/projects/${id}/studio/${clip.videoId}?clip=${clip.id}`}>Preview & edit</Link>
+                        {clip.captionPath && <button className="btn-secondary" onClick={() => download(clip,true)}>↓ Captioned MP4</button>}
+                        {clip.storagePath && <button className="btn-ghost" onClick={() => download(clip,false)}>↓ Clean MP4</button>}
                       </div>
                     ))}
                   </div>

@@ -53,6 +53,8 @@ public class ProcessingJob {
         DETECTING_CLIPS,
         GENERATING_CLIPS,
         ADDING_CAPTIONS,
+        PARTIAL,
+        NO_HIGHLIGHTS,
         COMPLETED,
         FAILED
     }
@@ -105,7 +107,7 @@ public class ProcessingJob {
         if (newStatus == Status.EXTRACTING_AUDIO && this.startedAt == null) {
             this.startedAt = Instant.now();
         }
-        if (newStatus == Status.COMPLETED || newStatus == Status.FAILED) {
+        if (progress == 100 || newStatus == Status.FAILED) {
             this.completedAt = Instant.now();
         }
     }

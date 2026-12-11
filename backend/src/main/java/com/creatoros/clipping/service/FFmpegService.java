@@ -90,8 +90,8 @@ public class FFmpegService {
                 "ffmpeg",
                 "-ss", String.valueOf(startSec),          // input seek — fast, no decoding before start
                 "-i",  videoFile.getAbsolutePath(),
-                "-to", String.valueOf(endSec - startSec), // duration from seek point (not absolute time)
-                "-c",  "copy",                            // stream copy — fast
+                "-t", String.valueOf(endSec - startSec), // duration from seek point (not absolute time)
+                "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac",                            // stream copy — fast
                 "-y",                                     // overwrite if exists
                 outputFile.getAbsolutePath()
         );
@@ -194,29 +194,10 @@ public class FFmpegService {
      * Throws RuntimeException if FFmpeg exits with a non-zero code.
      */
     private void runFfmpeg(List<String> command, String description) {
-        log.debug("FFmpeg: {}", String.join(" ", command));
-        try {
-            Process process = new ProcessBuilder(command)
-                    .redirectErrorStream(true)
-                    .start();
-
-            // Must read all output — otherwise the process can block waiting for buffer to drain
-            String output = new String(process.getInputStream().readAllBytes());
-            int exitCode = process.waitFor();
-
-            if (exitCode != 0) {
-                log.error("FFmpeg failed [{}] (exit {}): {}", description, exitCode, output);
-                throw new RuntimeException(
-                        "FFmpeg failed (" + description + "). Exit code: " + exitCode);
-            }
-
-        } catch (IOException | InterruptedException e) {
-            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            throw new RuntimeException("Failed to run FFmpeg [" + description + "]: " + e.getMessage(), e);
-        }
+        com.creatoros.common.MediaTools.run(command, 300);
+        com.creatoros.common.MediaTools.duration(Path.of(command.get(command.size()-1)));
     }
 
-    /** Creates a directory if it doesn't exist, returns its Path. */
     private Path ensureDir(String dirPath) {
         Path dir = Path.of(dirPath);
         try {
