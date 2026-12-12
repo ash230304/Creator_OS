@@ -41,6 +41,7 @@ export interface Script {
 }
 
 export interface GenerateScriptRequest {
+  memoryRevision?: string;
   projectId: string;
   idea: string;
   platform: string;
@@ -107,6 +108,7 @@ export interface Clip {
 // ── Transcript types ────────────────────────────────────────────────────────
 
 export interface TranscriptSegment {
+  wordStarts?: number[];
   start: number;
   end: number;
   text: string;

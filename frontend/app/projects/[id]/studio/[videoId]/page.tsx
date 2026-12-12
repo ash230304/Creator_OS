@@ -1,7 +1,14 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
+import {Reframe} from './Reframe';
+import {Pauses} from './Pauses';
+import {loadMemory,RememberStyle,Fixes} from '@/app/tools/Memory';
+import type {Profile} from '@/lib/memory';
+import {AnimatedText,CaptionStyles} from '@/app/tools/CaptionStyles';
+import {compile,presets,type Design} from '@/lib/captions';
+import {outputTime,retime,type Cut} from '@/lib/pauses';
 import {findMoments,shorten} from '@/lib/moments';
 import {CreatePost} from '@/app/tools/Publishing';
 import {Cover,parseCaptions} from '@/app/tools/MediaExtras';
@@ -14,8 +21,11 @@ type Edit = {
   start: number;
   end: number;
   portrait: boolean;
+  cuts?: Cut[];
   focus?: number;
+  track?: number[];
   style?: string;
+  design?: Design;
   normalize?: boolean;
   captions: boolean;
   lines: TranscriptSegment[];
@@ -27,12 +37,11 @@ function stamp(t: number) {
   return new Date(Math.round(t * 1000)).toISOString().slice(11,23).replace('.',',');
 }
 
-function subtitles(edit: Edit) {
-  return edit.lines.filter(line => line.text.trim() && line.end > edit.start && line.start < edit.end)
-    .sort((a,b) => a.start-b.start)
+function subtitles(lines:TranscriptSegment[]) {
+  return lines
     .map((line,i) => [
       i+1,
-      stamp(Math.max(line.start-edit.start,0)) + ' --> ' + stamp(Math.min(line.end,edit.end)-edit.start),
+      stamp(line.start) + ' --> ' + stamp(line.end),
       line.text.trim().replace(/[\r\n]+/g,' '), ''
     ].join('\n')).join('\n');
 }
@@ -42,6 +51,17 @@ function message(e: unknown) { return e instanceof Error ? e.message : 'Please t
 export default function Studio() {
   const {id,videoId} = useParams<{id:string;videoId:string}>();
   const player = useRef<HTMLVideoElement>(null);
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [profile,setProfile]=useState<Profile|null>(null);
+  const [showStyles,setShowStyles]=useState(false);
+  const panel=useRef<HTMLElement>(null);
+  function styles(open:boolean){
+    setShowStyles(open);
+    if(panel.current)panel.current.scrollTop=0;
+    if(open && window.innerWidth<=950)panel.current?.scrollIntoView({behavior:'smooth'});
+  }
+  const [preview,setPreview]=useState('');
+  useEffect(()=>()=>{if(preview)URL.revokeObjectURL(preview);},[preview]);
   const [source,setSource] = useState('');
   const [name,setName] = useState('');
   const [duration,setDuration] = useState(0);
@@ -60,10 +80,15 @@ export default function Studio() {
   const length = edit.end - edit.start;
   const valid = length >= .25 && length <= 180 && edit.start >= 0 && edit.end <= duration + .1;
   const active = [...edit.lines].reverse().find(l => l.start <= time && l.end > time);
-  const text = subtitles(edit);
-  const excerpt = edit.lines.filter(l => l.start < edit.end && l.end > edit.start)
-    .sort((a,b)=>a.start-b.start).map(l=>l.text.trim()).join(' ');
+  const cuts=edit.cuts??[];
+  const lines=retime(edit.lines,edit.start,edit.end,cuts);
+  const text=subtitles(lines);
+  const live=useMemo(()=>edit.design?compile(edit.lines,edit.design,edit.start,edit.end,t=>t):[],
+    [edit.lines,edit.design,edit.start,edit.end]);
+  const exact=edit.lines.length>0 && edit.lines.every(l=>l.wordStarts?.length===l.text.trim().split(/\s+/).length);
+  const excerpt=lines.map(l=>l.text.trim()).join(' ');
   const words=excerpt.trim()?excerpt.trim().split(/\s+/).length:0;
+  const editedLength=length-cuts.reduce((total,c)=>total+(c.to-c.from)/100,0);
   const undo = useRef<Edit[]>([]);
   const redo = useRef<Edit[]>([]);
   function step(from:Edit[],to:Edit[]){
@@ -76,18 +101,19 @@ export default function Studio() {
     let url = '';
     async function load() {
       const video = await api.videos.getById(videoId);
-      const [blob, candidates, versions, transcript] = await Promise.all([
-        media('/videos/'+videoId+'/source'), api.clips.forVideo(videoId), api.studio.revisions(videoId),
+      const [blob, candidates, versions, memory, transcript] = await Promise.all([
+        media('/videos/'+videoId+'/source'), api.clips.forVideo(videoId), api.studio.revisions(videoId),loadMemory().catch(()=>null),
         video.status === 'COMPLETED' ? api.transcript.forVideo(videoId).catch(() => null) : null
       ]);
       if (cancelled) return;
+      setProfile(memory);
       const records: Edit[] = versions.map(v => JSON.parse(v));
       const selected = candidates.find(c => c.id === new URLSearchParams(location.search).get('clip'));
       const initial = records[0] ?? {start:0,end:Math.min(60,video.durationSeconds || 0),
-        portrait:false,captions:true,lines:transcript?.segments || []};
+        portrait:false,captions:true,design:memory?.design??presets[0],lines:transcript?.segments || []};
       const savedSelection = selected && records.find(v => v.clipId === selected.id);
       if (savedSelection) setEdit(savedSelection);
-      else if (selected) setEdit({...initial,clipId:selected.id,start:selected.startTime,end:Math.min(video.durationSeconds || selected.endTime,selected.endTime)});
+      else if (selected) setEdit({...initial,cuts:[],track:undefined,clipId:selected.id,start:selected.startTime,end:Math.min(video.durationSeconds || selected.endTime,selected.endTime)});
       else setEdit(initial);
       setHistory(records);
       setClips(candidates);
@@ -117,7 +143,7 @@ export default function Studio() {
     undo.current.push(edit);
     if(undo.current.length>60)undo.current.shift();
     redo.current=[];
-    setEdit(e => ({...e,...part}));
+    setEdit(e => ({...e,...part,...(part.start!==undefined || part.end!==undefined ? {cuts:[],track:undefined} : {})}));
     setDirty(true);
     setNotice('');
   }
@@ -138,19 +164,34 @@ export default function Studio() {
       setNotice('Revision saved');
     } catch(e) {setNotice(message(e));} finally {setBusy(false);}
   }
-  async function render() {
+  async function render(showPreview=false) {
+    player.current?.pause();
     setBusy(true);
     setNotice('Rendering MP4…');
     try {
+      const v=player.current;
+      const cues=edit.design&&edit.captions?compile(edit.lines,edit.design,edit.start,edit.end,t=>outputTime(t-edit.start,cuts)):[];
+      const design=edit.design&&cues.length?{...edit.design,cues,aspect:v?.videoWidth&&v.videoHeight?v.videoWidth/v.videoHeight:16/9}:undefined;
       const file = await media('/videos/'+videoId+'/export',{
-        start:edit.start,end:edit.end,portrait:edit.portrait,focus:edit.focus??50,style:edit.style??"Classic",normalize:!!edit.normalize,subtitles:edit.captions ? text : ''
+        design,cuts,track:edit.portrait?edit.track:undefined,start:edit.start,end:edit.end,portrait:edit.portrait,focus:edit.focus??50,style:edit.style??"Classic",normalize:!!edit.normalize,subtitles:edit.captions && !edit.design ? text : ''
       });
+      if(showPreview){
+        setPreview(URL.createObjectURL(file));
+        dialog.current?.showModal();
+        setNotice('Preview ready');
+        return;
+      }
       saveFile(file,'creator-'+(edit.portrait?'vertical':'original')+'.mp4');
       setNotice('Export ready');
     } catch(e) {setNotice(message(e));} finally {setBusy(false);}
   }
 
   return <main className={s.studio}>
+    <dialog className={s.preview} ref={dialog} onClose={()=>setPreview('')}>
+      {preview&&<video src={preview} controls playsInline/>}
+      <button onClick={()=>dialog.current?.close()}>Back to editor</button>
+      <a download="creator-cut.mp4" href={preview}>Download cut ↓</a>
+    </dialog>
     <header>
       <Link href={'/projects/'+id+'?tab=video'} onClick={e => {
         if (dirty && !confirm('Leave without saving this revision?')) e.preventDefault();
@@ -159,9 +200,9 @@ export default function Studio() {
       <span role="status">{notice || (dirty ? 'Unsaved changes' : name)}</span>
       <button disabled={!undo.current.length} onClick={()=>step(undo.current,redo.current)}>Undo</button>
       <button disabled={!redo.current.length} onClick={()=>step(redo.current,undo.current)}>Redo</button>
-      <CreatePost videoId={videoId} name={name} excerpt={excerpt}/>
+      <CreatePost profile={profile} videoId={videoId} name={name} excerpt={excerpt}/>
       <button disabled={!valid || busy} onClick={save}>Save revision</button>
-      <button className={s.accent} disabled={!valid || busy} onClick={render}>Export MP4 ↓</button>
+      <button className={s.accent} disabled={!valid || busy} onClick={()=>render()}>Export MP4 ↓</button>
     </header>
     <div className={s.workspace}>
       <aside>
@@ -190,14 +231,15 @@ export default function Studio() {
         <h2>Frame</h2>
         <div className={s.row}>{[false,true].map(p => <button key={String(p)} aria-pressed={edit.portrait===p}
           onClick={() => change({portrait:p})}>{p?'9:16':'Original'}</button>)}</div>
-        {edit.portrait && <label>Horizontal focus · {edit.focus??50}%
-          <input style={{width:'100%'}} type="range" min={0} max={100} value={edit.focus??50} onChange={e=>change({focus:+e.target.value})}/>
-        </label>}
+        {edit.portrait && source && <Reframe key={edit.start+'-'+edit.end} id={videoId} player={player}
+          start={edit.start} end={edit.end} time={time} track={edit.track} focus={edit.focus??50}
+          apply={change} disabled={busy||!valid} preview={()=>render(true)}/>}
         <Cover player={player} initial={active?.text||name.replace(/\.[^.]+$/,'')}/>
         <h2>Finishing</h2>
         <label><input type="checkbox" checked={!!edit.normalize} onChange={e=>change({normalize:e.target.checked})}/> Level audio on export</label>
+        <button className={s.accent} onClick={()=>styles(true)}>Caption styles · {edit.design?.name??edit.style??'Classic'}</button>
         <div className={s.row}>{['Classic','Lime','Box'].map(style=>
-          <button style={{padding:'7px 4px'}} key={style} aria-pressed={style===(edit.style??'Classic')} onClick={()=>change({style})}>{style}</button>)}</div>
+          <button style={{padding:'7px 4px'}} key={style} aria-pressed={!edit.design&&style===(edit.style??'Classic')} onClick={()=>change({style,design:undefined,captions:true})}>{style}</button>)}</div>
         <label><input type="checkbox" checked={edit.captions} onChange={e => change({captions:e.target.checked})}/> Burn in captions</label>
         <button disabled={!valid || !text} onClick={() => saveFile(new Blob([text],{type:'text/plain'}),'captions.srt')}>Download SRT ↓</button>
         <h2>Revisions</h2>
@@ -210,7 +252,7 @@ export default function Studio() {
       <section>
         <div className={s.stage}>
           <div className={edit.portrait?s.vertical:s.original}>
-            {source && <video style={{objectPosition:(edit.focus??50)+'% center'}} ref={player} controls playsInline src={source}
+            {source && <video ref={player} controls playsInline src={source}
               onError={() => setNotice('Browser preview unavailable for this codec. You can still export MP4.')}
               onLoadedMetadata={e => {
                 const v=e.currentTarget;
@@ -226,7 +268,8 @@ export default function Studio() {
                 setTime(v.currentTime);
                 if (!v.paused && v.currentTime >= edit.end) v.pause();
               }}/>}
-            {edit.captions && active && <div className={s.subtitle} style={{color:edit.style==='Lime'?'#e8ff47':'white',background:edit.style==='Box'?'#000c':undefined}}>{active.text}</div>}
+            {edit.captions && edit.design && source && <AnimatedText player={player} cues={live} design={edit.design} portrait={edit.portrait}/>}
+            {edit.captions && !edit.design && active && <div className={s.subtitle} style={{color:edit.style==='Lime'?'#e8ff47':'white',background:edit.style==='Box'?'#000c':undefined}}>{active.text}</div>}
           </div>
         </div>
         <div className={s.transport}>
@@ -244,10 +287,24 @@ export default function Studio() {
           <button onClick={() => change({[k]:time})}>Set here</button>
         </div>)}
         {!valid && <p>Select 0.25 to 180 seconds. The out point must follow the in point.</p>}
+        {valid&&<Pauses key={edit.start+'-'+edit.end} id={videoId} start={edit.start} end={edit.end}
+          cuts={cuts} apply={cuts=>change({cuts})} seek={seek} busy={busy} preview={()=>render(true)}/>}
       </section>
-      <aside>
-        <h2>Transcript</h2>
-        <p>{words} selected words · {valid?Math.round(words*60/length):0} words/min</p>
+      <aside ref={panel}>
+        <div className={s.row}>
+          <button aria-pressed={!showStyles} onClick={()=>styles(false)}>Transcript</button>
+          <button aria-pressed={showStyles} onClick={()=>styles(true)}>Styles</button>
+        </div>
+        {showStyles ? <>
+          <h2>Caption presets</h2>
+          {profile?.design&&<button onClick={()=>change({design:profile.design!,captions:true})}>Use my style · {profile.design.font}</button>}
+          {edit.design&&<RememberStyle profile={profile} design={edit.design} updated={setProfile}/>}
+          {!live.length&&<p>{edit.lines.length?'Choose a preset and a range containing speech.':'Import SRT or add a caption under Transcript to see the animation.'}</p>}
+          <CaptionStyles value={edit.design??presets[0]} update={design=>change({design,captions:true})}
+            disabled={!valid||busy||!edit.captions||!live.length} preview={()=>render(true)} exact={exact}/>
+        </> : <>
+        <Fixes profile={profile} lines={edit.lines} apply={next=>{change({lines:next});setQuery('');setNotice('Caption fixes applied · Undo to revert');}}/>
+        <p>{words} selected words · {valid?Math.round(words*60/editedLength):0} words/min</p>
         <label>Import SRT<input type="file" style={{width:'100%',marginTop:8}} disabled={!duration} accept=".srt" onChange={async e=>{
           const file=e.currentTarget.files?.[0]; e.currentTarget.value='';
           if(!file)return;
@@ -279,6 +336,7 @@ export default function Studio() {
             </div>
             <textarea aria-label={'Caption '+(i+1)} rows={3} value={line.text} onChange={e=>lineEdit(i,{text:e.target.value})}/>
           </div>)}
+        </>}
       </aside>
     </div>
   </main>;

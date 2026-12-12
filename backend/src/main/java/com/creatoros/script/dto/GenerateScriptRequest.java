@@ -33,6 +33,7 @@ public record GenerateScriptRequest(
 
         @Min(value = 15,  message = "Minimum script duration is 15 seconds")
         @Max(value = 600, message = "Maximum script duration is 600 seconds (10 minutes)")
-        Integer targetDurationSeconds  // optional — defaults to 60
+        Integer targetDurationSeconds,  // optional — defaults to 60
+        UUID memoryRevision
 
 ) {}

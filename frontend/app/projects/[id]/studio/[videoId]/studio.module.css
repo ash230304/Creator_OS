@@ -43,3 +43,23 @@
 .stage,.vertical,.original {height:43dvh}
 }
 .studio input[type=checkbox] {width:auto;margin-right:5px}
+.pauses {margin-top:14px;background:#151619;border:1px solid #303236;border-radius:12px;padding:14px;display:grid;gap:12px;font-size:13px}
+.pauses .row {flex-wrap:wrap}
+.pauses .row>* {flex:0 0 auto}
+.pauses .row span {color:var(--accent);margin-right:auto}
+.pauses select {display:block;padding:6px;margin-top:5px}
+.pauses button {padding:7px 10px}
+.wave {height:62px;display:flex;align-items:center;gap:1px;position:relative;background:#0b0c0d;overflow:hidden}
+.wave i {flex:1;background:#a4acb9}
+.wave b {position:absolute;top:0;bottom:0;background:#e8ff4730;border-inline:1px solid var(--accent)}
+.gaps {max-height:150px;overflow:auto}
+.gaps>div {display:flex;align-items:center;justify-content:space-between;padding-block:4px}
+.preview {margin:auto;background:#141518;color:white;padding:16px;border:1px solid #383b43;border-radius:12px;max-width:94vw}
+.preview video {width:min(760px,80vw);height:65dvh;background:#000;display:block;margin-bottom:12px}
+.preview::backdrop {background:#000b}
+.reframe {display:grid;gap:10px;min-width:0}
+.reframe canvas {display:block;width:100%;height:auto;max-height:260px;border-radius:7px;cursor:crosshair}
+.reframe label {font-size:13px;color:#c8cbd1}
+.reframe input {margin-top:8px}
+.reframe .row {gap:5px}
+.reframe .row button {padding:7px 4px;font-size:12px}

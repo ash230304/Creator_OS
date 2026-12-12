@@ -57,6 +57,10 @@ public class AudioParts {
         }
     }
 
+    private static List<Double> shift(List<Double> starts,int offset) {
+        return starts==null ? null : starts.stream().map(t->t+offset).toList();
+    }
+
     static TranscriptionResult combine(List<TranscriptionResult> chunks, int seconds) {
         List<TranscriptSegment> lines = new ArrayList<>();
         StringJoiner text = new StringJoiner(" ");
@@ -66,7 +70,7 @@ public class AudioParts {
             for (var line : chunk.segments()) {
                 double start=offset+Math.max(0,line.start());
                 double end=Math.min(seconds,offset+Math.min(WINDOW,line.end()));
-                if (end>start && !line.text().isBlank()) lines.add(new TranscriptSegment(start,end,line.text()));
+                if (end>start && !line.text().isBlank()) lines.add(new TranscriptSegment(start,end,line.text(),shift(line.wordStarts(),offset)));
             }
             offset+=WINDOW;
         }

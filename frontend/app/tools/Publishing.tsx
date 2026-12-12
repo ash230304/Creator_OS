@@ -1,5 +1,7 @@
 'use client';
 import {useState,useEffect, useRef} from 'react';
+import type {Profile} from '@/lib/memory';
+import {WritingOptIn} from './Memory';
 import {request,saveFile} from '@/lib/api';
 import s from './tools.module.css';
 
@@ -105,7 +107,8 @@ function Fields({draft,set}:{draft:Draft,set:(d:Draft)=>void}){
   </>;
 }
 
-export function CreatePost({videoId,name,excerpt}:{videoId:string,name:string,excerpt:string}){
+export function CreatePost({videoId,name,excerpt,profile}:{videoId:string,name:string,excerpt:string,profile:Profile|null}){
+  const [useWriting,setUseWriting]=useState(false);
   const dialog=useRef<HTMLDialogElement>(null);
   const [voice,setVoice]=useState('Conversational');
   const [kit,setKit]=useState<Kit>();
@@ -119,9 +122,9 @@ export function CreatePost({videoId,name,excerpt}:{videoId:string,name:string,ex
   async function generate(){
     setBusy(true);setStatus('Preparing four drafts…');
     try{
-      const data=await send<Kit>('/videos/'+videoId+'/kit',{text:excerpt,voice});
+      const data=await send<Kit>('/videos/'+videoId+'/kit',{text:excerpt,voice,memoryRevision:useWriting?profile?.revision:undefined});
       setKit(data);useCopy(data,'instagram');
-    }catch(e){setStatus(warn(e));}finally{setBusy(false);}
+    }catch(e){setStatus(warn(e));}finally{setUseWriting(false);setBusy(false);}
   }
   async function save(){
     setBusy(true);
@@ -135,9 +138,10 @@ export function CreatePost({videoId,name,excerpt}:{videoId:string,name:string,ex
       if(!draft.title&&!draft.body) setDraft({...draft,title:name.replace(/\.[^.]+$/,''),body:excerpt.slice(0,12000)});
       dialog.current?.showModal();
     }}>Create post</button>
-    <dialog ref={dialog} className={s.modal}>
+    <dialog ref={dialog} className={s.modal} onClose={()=>setUseWriting(false)}>
       <div className={s.form}>
         <div className={s.row}><h2>Publishing desk</h2><button onClick={()=>dialog.current?.close()}>Close</button></div>
+        <WritingOptIn profile={profile} checked={useWriting} set={setUseWriting}/>
         <p>Write a draft for free or send the selected captions to Groq for four versions. Matching requests reuse saved results.</p>
         <div className={s.row}>
           <select aria-label="Writing style" value={voice} onChange={e=>setVoice(e.target.value)}>

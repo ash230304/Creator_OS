@@ -64,6 +64,7 @@ public class ScriptService {
             "Try it and share your result.");
     }
 
+    private final com.creatoros.memory.CreatorMemory memory;
     private final ScriptRepository  scriptRepository;
     private final ProjectRepository projectRepository;
     private final AiProvider        aiProvider;
@@ -93,6 +94,8 @@ public class ScriptService {
         // 3. Build prompts
         String systemPrompt = buildSystemPrompt(request.platform(), tone, duration);
         String userPrompt   = buildUserPrompt(request.idea(), request.platform(), tone, duration);
+
+        userPrompt = memory.personalize(userId,request.memoryRevision(),userPrompt);
 
         // 4. Call AI
         String rawJson = "template".equals(mode) ? serializeToJson(outline(request.idea(),duration)) : aiProvider.chat(systemPrompt, userPrompt);

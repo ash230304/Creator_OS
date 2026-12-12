@@ -2,6 +2,10 @@ package com.creatoros.common.controller;
 
 import com.creatoros.clipping.repository.ClipRepository;
 import com.creatoros.common.MediaTools;
+import com.creatoros.common.AudioTimeline;
+import com.creatoros.common.AnimatedCaptions;
+import com.creatoros.common.SpeakerTrack;
+import com.creatoros.common.response.ApiResponse;
 import com.creatoros.common.exception.*;
 import com.creatoros.common.security.SecurityUtils;
 import com.creatoros.video.repository.VideoRepository;
@@ -59,26 +63,75 @@ public class FileController {
         return media(file(captions ? clip.getCaptionPath() : clip.getStoragePath()));
     }
 
-    public record Edit(double start, double end, boolean portrait, String style, boolean normalize, Integer focus,
-                       @NotNull @Size(max=50000) String subtitles) {}
+    private double selection(Path input,double start,double end) {
+        double length=end-start;
+        if (!Double.isFinite(length) || start<0 || length<0.25 || length>180 || end>MediaTools.duration(input)+0.1)
+            throw new BusinessException("Select between 0.25 and 180 seconds within the video.");
+        return length;
+    }
+
+    @GetMapping("/videos/{id}/levels")
+    public ApiResponse<List<Integer>> levels(@PathVariable UUID id,@RequestParam double start,
+                                              @RequestParam double end) throws IOException {
+        Path input=source(id);
+        double length=selection(input,start,end);
+        if (!renders.tryAcquire()) throw new BusinessException("Both render slots are busy. Try again shortly.");
+        try {
+            return ApiResponse.ok(AudioTimeline.levels(input,start,length));
+        } finally {
+            renders.release();
+        }
+    }
+
+    @GetMapping("/videos/{id}/reframe")
+    public ApiResponse<SpeakerTrack.Result> reframe(@PathVariable UUID id,@RequestParam double start,
+                                                    @RequestParam double end) throws IOException {
+        Path input=source(id);
+        double length=selection(input,start,end);
+        if (!renders.tryAcquire()) throw new BusinessException("Both render slots are busy. Try again shortly.");
+        try {
+            return ApiResponse.ok(SpeakerTrack.analyse(input,start,length));
+        } finally {
+            renders.release();
+        }
+    }
+
+    public record Edit(double start, double end, boolean portrait, String style, AnimatedCaptions.Design design, boolean normalize, Integer focus, List<Double> track,
+                       @NotNull @Size(max=50000) String subtitles, List<AudioTimeline.Cut> cuts) {}
 
     @PostMapping("/videos/{id}/export")
     public void export(@PathVariable UUID id, @Valid @RequestBody Edit edit,
                        jakarta.servlet.http.HttpServletResponse response) throws IOException {
         Path input = source(id);
-        double length = edit.end - edit.start;
-        if (!Double.isFinite(length) || edit.start < 0 || length < 0.25 || length > 180 ||
-                edit.end > MediaTools.duration(input) + 0.1)
-            throw new BusinessException("Select between 0.25 and 180 seconds within the video.");
+        double length = selection(input,edit.start,edit.end);
+        var cuts=edit.cuts==null ? List.<AudioTimeline.Cut>of() : edit.cuts;
+        AudioTimeline.validate(cuts,length);
         if (!renders.tryAcquire()) throw new BusinessException("Both render slots are busy. Try again shortly.");
-        Path out = null, srt = null;
+        Path out = null, srt = null, commands = null;
         try {
             out = Files.createTempFile("studio-", ".mp4");
             List<String> filters = new ArrayList<>();
+
             int focus = edit.focus == null ? 50 : Math.max(0,Math.min(100,edit.focus));
-            if (edit.portrait) filters.add("scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280:(iw-ow)*"+focus+"/100:(ih-oh)/2,setsar=1");
-            else filters.add("scale=trunc(iw/2)*2:trunc(ih/2)*2");
-            if (!edit.subtitles.isBlank()) {
+            if (edit.portrait) {
+                filters.add("scale=720:1280:force_original_aspect_ratio=increase");
+                if (edit.track!=null && !edit.track.isEmpty()) {
+                    String plan=SpeakerTrack.commands(edit.track,length);
+                    commands=Files.createTempFile("creator-crop-", ".txt");
+                    Files.writeString(commands,plan);
+                    filters.add("setpts=PTS-STARTPTS");
+                    filters.add("sendcmd=f='"+commands+"'");
+                }
+                filters.add("crop=720:1280:(iw-ow)*"+focus+"/100:(ih-oh)/2,setsar=1");
+            } else filters.add("scale=trunc(iw/2)*2:trunc(ih/2)*2");
+            if (!cuts.isEmpty()) filters.add(AudioTimeline.video(cuts));
+            if (edit.design!=null) {
+                Path fonts=Path.of("../frontend/public/fonts").toAbsolutePath().normalize();
+                if(!Files.isDirectory(fonts)) throw new BusinessException("Studio fonts are unavailable.");
+                srt=Files.createTempFile("studio-", ".ass");
+                Files.writeString(srt,AnimatedCaptions.build(edit.design,edit.portrait));
+                filters.add("ass=filename='"+srt+"':fontsdir='"+fonts+"'");
+            } else if (!edit.subtitles.isBlank()) {
                 srt = Files.createTempFile("studio-", ".srt");
                 Files.writeString(srt, edit.subtitles);
                 String style = switch (String.valueOf(edit.style)) {
@@ -89,9 +142,9 @@ public class FileController {
                 filters.add("subtitles=filename='" + srt + "':force_style='" + style + ",MarginV=26'");
             }
             MediaTools.run(List.of("ffmpeg","-nostdin","-y","-protocol_whitelist","file","-ss",Double.toString(edit.start),
-                    "-i",input.toString(),"-t",Double.toString(length),"-map","0:v:0","-map","0:a:0?",
+                    "-t",Double.toString(length),"-i",input.toString(),"-map","0:v:0","-map","0:a:0?",
                     "-vf",String.join(",", filters),"-c:v","libx264","-threads","3","-preset","veryfast",
-                    "-pix_fmt","yuv420p","-af",edit.normalize ? "loudnorm=I=-16:TP=-1.5:LRA=11" : "anull","-ar","48000","-c:a","aac","-movflags","+faststart",out.toString()), 300);
+                    "-pix_fmt","yuv420p","-af",(cuts.isEmpty() ? "" : AudioTimeline.audio(cuts)) + (edit.normalize ? "loudnorm=I=-16:TP=-1.5:LRA=11" : "anull"),"-ar","48000","-c:a","aac","-movflags","+faststart",out.toString()), 300);
             MediaTools.duration(out);
             response.setContentType("video/mp4");
             response.setHeader("Cache-Control","no-store");
@@ -101,6 +154,7 @@ public class FileController {
             renders.release();
             if (out != null) Files.deleteIfExists(out);
             if (srt != null) Files.deleteIfExists(srt);
+            if (commands != null) Files.deleteIfExists(commands);
         }
     }
 }

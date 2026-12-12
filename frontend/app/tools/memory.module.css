@@ -1,0 +1,23 @@
+.panel,.heading,.modal footer,.rule,.modal nav {display:flex;align-items:center;gap:12px;justify-content:space-between}
+.panel {margin:-10px 0 30px;padding:18px 22px;border:1px solid #323436;border-radius:14px;background:linear-gradient(115deg,#1c2016,#121314);flex-wrap:wrap;font-size:14px;overflow-wrap:anywhere}
+.panel p,.opt {font-size:13px;color:#bcbfc5;line-height:1.5;margin-top:4px}
+.modal {width:min(660px,94vw);max-height:88dvh;overflow:auto;margin:auto;padding:24px;background:#151619;border:1px solid #383a40;color:#eee;border-radius:18px}
+.modal::backdrop {background:#000b;backdrop-filter:blur(5px)}
+.modal nav {margin:22px 0 14px;background:#0c0c0d;padding:4px;border-radius:9px;gap:4px}
+.modal nav button {flex:1;color:#bbb;border-radius:7px;font-size:13px;padding:10px 2px}
+.modal nav button[aria-pressed=true] {color:var(--accent);background:#292b2c}
+.modal label {display:grid;min-width:0;gap:7px;font-size:13px}
+.modal textarea,.modal select,.modal input {border-radius:7px;padding:10px;min-width:0;resize:vertical;line-height:1.5}
+.grid {display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:17px 0}
+.modal p {margin-bottom:15px}
+.modal p[role=alert] {color:#ff938f}
+.modal footer {margin-top:22px;justify-content:flex-end}
+.rule {margin-bottom:12px;align-items:flex-end}
+.rule label {flex:1}
+.opt {background:#1c1e21;border:1px solid #36393d;padding:11px;border-radius:9px;overflow-wrap:anywhere}
+.opt input[type=checkbox] {width:auto;accent-color:var(--accent)}
+.opt summary {color:var(--accent);cursor:pointer;margin:5px 0}
+.changes {max-height:220px;overflow:auto}
+.changes del {color:#e4a6a6}
+.changes p {margin-bottom:12px}
+@media(max-width:550px){.grid{grid-template-columns:1fr}.modal{padding:15px}.panel{padding:16px}}

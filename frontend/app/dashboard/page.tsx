@@ -1,4 +1,6 @@
 'use client';
+import {MemoryPanel,loadMemory} from '../tools/Memory';
+import type {Profile} from '@/lib/memory';
 import {UsagePanel, Planner} from "../tools/Publishing";
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
@@ -41,6 +43,10 @@ function relativeTime(dateStr: string): string {
 
 export default function Dashboard() {
   const router = useRouter();
+  const [profile,setProfile]=useState<Profile|null>(null);
+  function updateProfile(value:Profile|null){
+    setProfile(value);setNewPlatform(value?.platform??'INSTAGRAM_REEL');
+  }
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -54,6 +60,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     if (!isLoggedIn()) { router.replace('/auth'); return; }
+    loadMemory().then(updateProfile).catch(()=>setError('Creator memory could not be loaded. Refresh to try again.'));
     api.projects.list()
       .then(setProjects)
       .catch((err: unknown) => {
@@ -77,7 +84,7 @@ export default function Dashboard() {
       const project = await api.projects.create({ name: newName.trim(), platform: newPlatform });
       setProjects(prev => [project, ...prev]);
       setNewName('');
-      setNewPlatform('INSTAGRAM_REEL');
+      setNewPlatform(profile?.platform??'INSTAGRAM_REEL');
       setShowForm(false);
     } catch (e) { setError(e instanceof Error ? e.message : 'Please try again'); }
     finally { setCreating(false); }
@@ -110,6 +117,7 @@ export default function Dashboard() {
 
       <main className={styles.main}>
         <UsagePanel/>
+        <MemoryPanel value={profile} update={updateProfile}/>
         {error && <p role="alert">{error}</p>}
         {/* Header */}
         <div className={styles.header}>

@@ -31,6 +31,7 @@ RUN addgroup -S creatoros && adduser -S creatoros -G creatoros
 
 # Copy built jar
 COPY --from=builder /build/target/*.jar app.jar
+COPY frontend/public/fonts/ /frontend/public/fonts/
 
 # Create uploads directory with correct ownership
 RUN mkdir -p /app/uploads/videos /app/uploads/clips /app/uploads/captioned \

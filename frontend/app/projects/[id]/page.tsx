@@ -1,6 +1,8 @@
 'use client';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter, useParams } from 'next/navigation';
+import {WritingOptIn,loadMemory} from '@/app/tools/Memory';
+import type {Profile} from '@/lib/memory';
 import {Prompter} from '@/app/tools/Prompter';
 import Link from 'next/link';
 import { api, media, saveFile } from '@/lib/api';
@@ -200,9 +202,14 @@ export default function ProjectPage() {
   const params  = useParams<{ id: string }>();
   const id      = params.id;
   const [email,setEmail] = useState<string|null>(null);
+  const [profile,setProfile]=useState<Profile|null>(null);
+  const [useWriting,setUseWriting]=useState(false);
   const [settings,setSettings] = useState<{template:boolean,local:boolean}>();
   useEffect(() => {
     setEmail(getEmail());
+    loadMemory().then(value=>{
+      if(value){setProfile(value);setTone(value.tone);setDuration(Number(value.duration));}
+    }).catch(()=>setScriptError('Unable to load creator memory. You can still use the default settings.'));
     if (new URLSearchParams(location.search).get('tab') === 'video') setTab('video');
     api.projects.list().then(items => {
       const project = items.find(item => item.id === id);
@@ -326,15 +333,17 @@ export default function ProjectPage() {
         platform,
         tone,
         targetDurationSeconds: duration,
+        memoryRevision:useWriting?profile?.revision??undefined:undefined,
       });
       setScript(result);
       setHistory(prev => [result, ...prev]);
     } catch (err: unknown) {
       setScriptError(err instanceof Error ? err.message : 'Generation failed');
     } finally {
+      setUseWriting(false);
       setGenerating(false);
     }
-  }, [id, idea, platform, tone, duration]);
+  }, [id, idea, platform, tone, duration, profile, useWriting]);
 
   // ── Video tab actions ─────────────────────────────────────────────────────
 
@@ -495,6 +504,7 @@ export default function ProjectPage() {
                   </div>
                 </div>
 
+                <WritingOptIn profile={profile} checked={useWriting} set={setUseWriting}/>
                 {scriptError && <p className={styles.error}>{scriptError}</p>}
 
                 <button

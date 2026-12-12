@@ -82,6 +82,7 @@ public class GroqWhisperProvider implements WhisperProvider {
         body.add("model",           model);
         body.add("response_format", "verbose_json");
         body.add("timestamp_granularities[]", "segment");
+        body.add("timestamp_granularities[]", "word");
 
         String rawResponse = restClient.post()
                 .uri("/audio/transcriptions")
@@ -104,10 +105,16 @@ public class GroqWhisperProvider implements WhisperProvider {
             JsonNode segmentsNode = root.path("segments");
             if (segmentsNode.isArray()) {
                 for (JsonNode seg : segmentsNode) {
+                    double first=seg.path("start").asDouble(), last=seg.path("end").asDouble();
+                    List<Double> starts=new ArrayList<>();
+                    for(JsonNode word:root.path("words")) {
+                        double time=word.path("start").asDouble(-1);
+                        if(time>=first && time<last)starts.add(time);
+                    }
                     segments.add(new TranscriptSegment(
                             seg.path("start").asDouble(0.0),
                             seg.path("end").asDouble(0.0),
-                            seg.path("text").asText("").trim()
+                            seg.path("text").asText("").trim(),starts
                     ));
                 }
             }
