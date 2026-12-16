@@ -51,3 +51,87 @@ export function compile(lines:TranscriptSegment[],design:Design,from:number,to:n
   }
   return cues.sort((a,b)=>a.start-b.start);
 }
+
+type Range={from:number;to:number};
+type SpeechWord={text:string;key:string;start:number;end:number;estimated:boolean};
+function timedWords(line:TranscriptSegment):SpeechWord[]{
+  const parts=line.text.trim().split(/\s+/);
+  const starts=wordTimes(line,parts);
+  return parts.map((text,i)=>({
+    text,key:text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu,''),
+    start:starts[i],end:starts[i+1]??line.end,estimated:starts!==line.wordStarts && parts.length>1
+  }));
+}
+
+export type Suggestion=Range & {kind:'Filler'|'Repeated take';text:string;estimated:boolean;listenUntil:number};
+export function speechSuggestions(lines:TranscriptSegment[],start:number,end:number,applied:Range[]){
+  const words=lines.filter(l=>l.text.trim() && l.end>start && l.start<end && l.end>l.start)
+    .flatMap(timedWords).sort((a,b)=>a.start-b.start);
+  const result:Suggestion[]=[];
+  let previousEnd=-Infinity;
+  const eligible=words.map((w,i)=>{
+    const clear=previousEnd<=w.start && (!words[i+1]||words[i+1].start>=w.end);
+    previousEnd=Math.max(previousEnd,w.end);
+    return clear && w.start>=start && w.end<=end && w.key.length>0 &&
+      !applied.some(c=>c.from<Math.round((w.end-start)*100) && c.to>Math.round((w.start-start)*100));
+  });
+  for(let i=0;i<words.length;i++){
+    if(!eligible[i])continue;
+    // Prefer the longest adjacent repeated phrase. Keep the later delivery.
+    let size=0;
+    for(let n=Math.min(40,Math.floor((words.length-i)/2));n>=2;n--){
+      if(words[i].key!==words[i+n].key)continue;
+      if(words.slice(i,i+2*n).every((w,k)=>eligible[i+k] && w.key===words[i+k%n].key &&
+         (!k || w.start-words[i+k-1].end<=(k===n?5:1.5)))){
+        size=n;
+        break;
+      }
+    }
+    if(!size && !/^(um+|uh+|erm+)$/.test(words[i].key))continue;
+    const group=words.slice(i,i+(size||1));
+    const last=group[group.length-1];
+    // The renderer requires a nonempty handle on both sides of a cut.
+    const from=Math.max(1,Math.round((words[i].start-start)*100));
+    const to=Math.min(Math.ceil((end-start)*100-1e-7)-1,Math.round((last.end-start)*100));
+    if(to-from>=6 && to-from<=(end-start)*100-25+1e-6){
+      result.push({from,to,kind:size?'Repeated take':'Filler',text:group.map(w=>w.text).join(' '),
+        estimated:group.some(w=>w.estimated),listenUntil:size?words[i+size*2-1].end:last.end});
+      i+=group.length-1;
+    }
+  }
+  return result;
+}
+
+// Split only affected cues so both SRT and animated exports keep original word boundaries.
+export function cleanSpeech(lines:TranscriptSegment[],start:number,cuts:Range[]){
+  if(!cuts.length)return lines;
+  return lines.flatMap(line=>{
+    if(!line.text.trim() || !cuts.some(c=>start+c.from/100<line.end && start+c.to/100>line.start))return [line];
+    const kept:TranscriptSegment[]=[];
+    let run:SpeechWord[]=[];
+    function flush(){
+      if(run.length)kept.push({text:run.map(w=>w.text).join(' '),start:run[0].start,
+        end:run[run.length-1].end,wordStarts:run.map(w=>w.start)});
+      run=[];
+    }
+    for(const w of timedWords(line)){
+      const mid=((w.start+w.end)/2-start)*100;
+      if(cuts.some(c=>mid>=c.from && mid<c.to))flush();
+      else run.push(w);
+    }
+    flush();
+    return kept;
+  });
+}
+
+// Keep only words whose midpoint is in the selected source range.
+export function selectedSpeech(lines:TranscriptSegment[],start:number,end:number){
+  return lines.flatMap(line=>{
+    if(line.end<=start||line.start>=end||!line.text.trim())return [];
+    if(line.start>=start&&line.end<=end)return [line];
+    const words=timedWords(line).filter(w=>(w.start+w.end)/2>=start&&(w.start+w.end)/2<end);
+    if(!words.length)return [];
+    return [{start:Math.max(start,words[0].start),end:Math.min(end,words[words.length-1].end),
+      text:words.map(w=>w.text).join(' ')}];
+  });
+}

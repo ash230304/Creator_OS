@@ -2,14 +2,24 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
+import {Director} from './Director';
 import {Reframe} from './Reframe';
+import {Layers} from './Layers';
+import {renderMix} from '@/lib/layers';
+import {Timeline} from './Timeline';
+import {sequenceLines,total} from '@/lib/timeline';
+import {Commands} from './Commands';
+import type {StudioEdit as Edit} from './edit';
+import {Cleanup} from './Cleanup';
 import {Pauses} from './Pauses';
 import {loadMemory,RememberStyle,Fixes} from '@/app/tools/Memory';
 import type {Profile} from '@/lib/memory';
 import {AnimatedText,CaptionStyles} from '@/app/tools/CaptionStyles';
-import {compile,presets,type Design} from '@/lib/captions';
-import {outputTime,retime,type Cut} from '@/lib/pauses';
-import {findMoments,shorten} from '@/lib/moments';
+import {selectedSpeech,cleanSpeech,compile,presets} from '@/lib/captions';
+import {combineCuts,outputTime,retime,type Cut} from '@/lib/pauses';
+import {Highlights} from './Highlights';
+import {type Highlight,shorten} from '@/lib/moments';
+import {Repurpose} from '@/app/tools/Repurpose';
 import {CreatePost} from '@/app/tools/Publishing';
 import {Cover,parseCaptions} from '@/app/tools/MediaExtras';
 import Link from 'next/link';
@@ -17,21 +27,7 @@ import { api, media, saveFile } from '@/lib/api';
 import type { Clip, TranscriptSegment } from '@/lib/types';
 import s from './studio.module.css';
 
-type Edit = {
-  start: number;
-  end: number;
-  portrait: boolean;
-  cuts?: Cut[];
-  focus?: number;
-  track?: number[];
-  style?: string;
-  design?: Design;
-  normalize?: boolean;
-  captions: boolean;
-  lines: TranscriptSegment[];
-  saved?: string;
-  clipId?: string;
-};
+const emptyCuts:Cut[]=[];
 
 function stamp(t: number) {
   return new Date(Math.round(t * 1000)).toISOString().slice(11,23).replace('.',',');
@@ -53,12 +49,21 @@ export default function Studio() {
   const player = useRef<HTMLVideoElement>(null);
   const dialog=useRef<HTMLDialogElement>(null);
   const [profile,setProfile]=useState<Profile|null>(null);
-  const [showStyles,setShowStyles]=useState(false);
+  const [tab,setTab]=useState('Transcript');
+  const reviewEnd=useRef<number|null>(null);
+  function reviewSource(start:number,end:number){
+    const video=player.current;
+    if(!video)return;
+    reviewEnd.current=end;
+    video.currentTime=start;
+    if(window.innerWidth<=950)video.scrollIntoView({block:'center'});
+    void video.play().catch(()=>{reviewEnd.current=null;setNotice('Unable to play source');});
+  }
   const panel=useRef<HTMLElement>(null);
-  function styles(open:boolean){
-    setShowStyles(open);
+  function openTab(next:string){
+    setTab(next);
     if(panel.current)panel.current.scrollTop=0;
-    if(open && window.innerWidth<=950)panel.current?.scrollIntoView({behavior:'smooth'});
+    if(next==='Styles' && window.innerWidth<=950)panel.current?.scrollIntoView({behavior:'smooth'});
   }
   const [preview,setPreview]=useState('');
   useEffect(()=>()=>{if(preview)URL.revokeObjectURL(preview);},[preview]);
@@ -72,28 +77,32 @@ export default function Studio() {
   const currentEdit=useRef(edit);
   currentEdit.current=edit;
   const [notice,setNotice] = useState('Loading source…');
-  const [target,setTarget]=useState(30);
-  const [moments,setMoments]=useState<ReturnType<typeof findMoments>>([]);
+  const [progress,setProgress]=useState('');
+  const cancelled=useRef(false);
+  useEffect(()=>()=>{cancelled.current=true;},[]);
   const [busy,setBusy] = useState(false);
   const [query,setQuery] = useState('');
   const [dirty,setDirty] = useState(false);
   const length = edit.end - edit.start;
   const valid = length >= .25 && length <= 180 && edit.start >= 0 && edit.end <= duration + .1;
   const active = [...edit.lines].reverse().find(l => l.start <= time && l.end > time);
-  const cuts=edit.cuts??[];
-  const lines=retime(edit.lines,edit.start,edit.end,cuts);
+  const pauses=edit.cuts??emptyCuts;
+  const speech=edit.speech??emptyCuts;
+  const cuts=combineCuts(pauses,speech);
+  const cleaned=useMemo(()=>cleanSpeech(edit.lines,edit.start,speech),[edit.lines,edit.start,speech]);
+  const lines=sequenceLines(retime(cleaned,edit.start,edit.end,cuts),edit.sequence);
   const text=subtitles(lines);
   const live=useMemo(()=>edit.design?compile(edit.lines,edit.design,edit.start,edit.end,t=>t):[],
     [edit.lines,edit.design,edit.start,edit.end]);
   const exact=edit.lines.length>0 && edit.lines.every(l=>l.wordStarts?.length===l.text.trim().split(/\s+/).length);
   const excerpt=lines.map(l=>l.text.trim()).join(' ');
   const words=excerpt.trim()?excerpt.trim().split(/\s+/).length:0;
-  const editedLength=length-cuts.reduce((total,c)=>total+(c.to-c.from)/100,0);
+  const editedLength=edit.sequence?total(edit.sequence):length-cuts.reduce((total,c)=>total+(c.to-c.from)/100,0);
   const undo = useRef<Edit[]>([]);
   const redo = useRef<Edit[]>([]);
   function step(from:Edit[],to:Edit[]){
     const next=from.pop();
-    if(next){setMoments([]);to.push(edit);setEdit(next);setDirty(true);setNotice('');}
+    if(next){to.push(edit);setEdit(next);setDirty(true);setNotice('');}
   }
 
   useEffect(() => {
@@ -113,7 +122,7 @@ export default function Studio() {
         portrait:false,captions:true,design:memory?.design??presets[0],lines:transcript?.segments || []};
       const savedSelection = selected && records.find(v => v.clipId === selected.id);
       if (savedSelection) setEdit(savedSelection);
-      else if (selected) setEdit({...initial,cuts:[],track:undefined,clipId:selected.id,start:selected.startTime,end:Math.min(video.durationSeconds || selected.endTime,selected.endTime)});
+      else if (selected) setEdit({...initial,mix:undefined,sequence:undefined,cuts:[],speech:[],track:undefined,clipId:selected.id,start:selected.startTime,end:Math.min(video.durationSeconds || selected.endTime,selected.endTime)});
       else setEdit(initial);
       setHistory(records);
       setClips(candidates);
@@ -135,15 +144,15 @@ export default function Studio() {
   },[dirty]);
 
   function seek(t: number) {
+    reviewEnd.current=null;
     if (player.current) player.current.currentTime = Math.max(0,Math.min(duration,t));
     setTime(t);
   }
-  function change(part: Partial<Edit>) {
-    if(part.lines)setMoments([]);
+  function change(part: Partial<Edit>,complete=false) {
     undo.current.push(edit);
     if(undo.current.length>60)undo.current.shift();
     redo.current=[];
-    setEdit(e => ({...e,...part,...(part.start!==undefined || part.end!==undefined ? {cuts:[],track:undefined} : {})}));
+    setEdit(e => ({...e,...part,...(!complete&&(part.cuts||part.speech)?{sequence:undefined}:{}),...(!complete && (part.start!==undefined || part.end!==undefined) ? {sequence:undefined,cuts:[],speech:[],track:undefined} : {})}));
     setDirty(true);
     setNotice('');
   }
@@ -164,17 +173,45 @@ export default function Studio() {
       setNotice('Revision saved');
     } catch(e) {setNotice(message(e));} finally {setBusy(false);}
   }
-  async function render(showPreview=false) {
+  function renderFile(settings:Edit,proposed=settings.speech??emptyCuts){
+    const cuts=combineCuts(settings.cuts??emptyCuts,proposed);
+    const sourceLines=cleanSpeech(settings.lines,settings.start,proposed);
+    const {start,end,portrait,captions}=settings;
+    const v=player.current;
+    const cues=settings.design&&captions?compile(sourceLines,settings.design,start,end,t=>outputTime(t-start,cuts)):[];
+    const design=settings.design&&cues.length?{...settings.design,cues,aspect:v?.videoWidth&&v.videoHeight?v.videoWidth/v.videoHeight:16/9}:undefined;
+    return media('/videos/'+videoId+'/export',{
+      design,cuts,mix:renderMix(settings.mix),sequence:proposed===settings.speech||(!settings.speech&&proposed===emptyCuts)?settings.sequence:undefined,track:portrait?settings.track:undefined,start,end,portrait,focus:settings.focus??50,
+      style:settings.style??'Classic',normalize:!!settings.normalize,
+      subtitles:captions&&!settings.design?subtitles(retime(sourceLines,start,end,cuts)):''
+    });
+  }
+
+  async function exportHighlights(picked:Highlight[]){
+    player.current?.pause();
+    setBusy(true);
+    cancelled.current=false;
+    setProgress('Preparing clips…');
+    setNotice('Preparing highlights…');
+    try{
+      const {highlightArchive}=await import('@/lib/highlightArchive');
+      const zip=await highlightArchive(picked,(clip,i)=>{
+        setProgress('Rendering '+(i+1)+' of '+picked.length+'…');
+        return renderFile({...edit,mix:undefined,start:clip.start,end:clip.end,portrait:true,focus:50,track:undefined,sequence:undefined,cuts:[],speech:[]});
+      },()=>cancelled.current);
+      if(!zip){setNotice('Batch cancelled');return;}
+      saveFile(zip,'creator-highlights.zip');
+      setNotice('Highlights ZIP ready');
+    }catch(e){setNotice(message(e));}
+    finally{setBusy(false);setProgress('');}
+  }
+
+  async function render(showPreview=false,proposed=speech,settings=edit) {
     player.current?.pause();
     setBusy(true);
     setNotice('Rendering MP4…');
     try {
-      const v=player.current;
-      const cues=edit.design&&edit.captions?compile(edit.lines,edit.design,edit.start,edit.end,t=>outputTime(t-edit.start,cuts)):[];
-      const design=edit.design&&cues.length?{...edit.design,cues,aspect:v?.videoWidth&&v.videoHeight?v.videoWidth/v.videoHeight:16/9}:undefined;
-      const file = await media('/videos/'+videoId+'/export',{
-        design,cuts,track:edit.portrait?edit.track:undefined,start:edit.start,end:edit.end,portrait:edit.portrait,focus:edit.focus??50,style:edit.style??"Classic",normalize:!!edit.normalize,subtitles:edit.captions && !edit.design ? text : ''
-      });
+      const file=await renderFile(settings,proposed);
       if(showPreview){
         setPreview(URL.createObjectURL(file));
         dialog.current?.showModal();
@@ -200,14 +237,17 @@ export default function Studio() {
       <span role="status">{notice || (dirty ? 'Unsaved changes' : name)}</span>
       <button disabled={!undo.current.length} onClick={()=>step(undo.current,redo.current)}>Undo</button>
       <button disabled={!redo.current.length} onClick={()=>step(redo.current,undo.current)}>Redo</button>
+      <Repurpose videoId={videoId} lines={sequenceLines(retime(selectedSpeech(cleaned,edit.start,edit.end),edit.start,edit.end,cuts),edit.sequence)}/>
       <CreatePost profile={profile} videoId={videoId} name={name} excerpt={excerpt}/>
       <button disabled={!valid || busy} onClick={save}>Save revision</button>
       <button className={s.accent} disabled={!valid || busy} onClick={()=>render()}>Export MP4 ↓</button>
     </header>
     <div className={s.workspace}>
       <aside>
-        <h2>Highlights</h2>
-        {!clips.length && <p>Set your own range below the preview, or process this video from the project.</p>}
+        <Highlights lines={edit.lines} duration={duration} busy={busy} progress={progress}
+          play={reviewSource} download={exportHighlights} stop={()=>{cancelled.current=true;setProgress('Stopping after this render…');}}
+          edit={m=>{change({start:m.start,end:m.end,portrait:true,clipId:undefined});seek(m.start);}}/>
+        {!!clips.length && <h2>Processed clips</h2>}
         {clips.map(c => <button key={c.id} className={s.card} onClick={() => {
           change({clipId:c.id,start:c.startTime,end:Math.min(duration,c.endTime)}); seek(c.startTime);
         }}>
@@ -215,19 +255,6 @@ export default function Studio() {
           <span>{stamp(c.startTime).slice(0,8)} — {stamp(c.endTime).slice(0,8)}</span>
           <small>Highlight score {c.score.toFixed(2)}</small>
         </button>)}
-        {edit.lines.length>0 && <>
-          <label>Target length<select style={{padding:8,marginTop:5}} value={target} onChange={e=>{setTarget(+e.target.value);setMoments([]);}}>
-            {[15,30,60,90].map(n=><option value={n} key={n}>Up to {n} seconds</option>)}
-          </select></label>
-          <button onClick={()=>{
-            const result=findMoments(edit.lines,target);
-            setMoments(result);
-            setNotice(result.length?'Suggested from caption timing and text':'Try a longer target or select a range manually.');
-          }}>Find moments offline</button>
-          {moments.map((m,i)=><button className={s.card} key={i} onClick={()=>{
-            change({start:m.start,end:m.end,clipId:undefined});seek(m.start);
-          }}><small>{stamp(m.start).slice(0,8)} · {(m.end-m.start).toFixed(1)}s</small>{m.title}</button>)}
-        </>}
         <h2>Frame</h2>
         <div className={s.row}>{[false,true].map(p => <button key={String(p)} aria-pressed={edit.portrait===p}
           onClick={() => change({portrait:p})}>{p?'9:16':'Original'}</button>)}</div>
@@ -237,7 +264,7 @@ export default function Studio() {
         <Cover player={player} initial={active?.text||name.replace(/\.[^.]+$/,'')}/>
         <h2>Finishing</h2>
         <label><input type="checkbox" checked={!!edit.normalize} onChange={e=>change({normalize:e.target.checked})}/> Level audio on export</label>
-        <button className={s.accent} onClick={()=>styles(true)}>Caption styles · {edit.design?.name??edit.style??'Classic'}</button>
+        <button className={s.accent} onClick={()=>openTab('Styles')}>Caption styles · {edit.design?.name??edit.style??'Classic'}</button>
         <div className={s.row}>{['Classic','Lime','Box'].map(style=>
           <button style={{padding:'7px 4px'}} key={style} aria-pressed={!edit.design&&style===(edit.style??'Classic')} onClick={()=>change({style,design:undefined,captions:true})}>{style}</button>)}</div>
         <label><input type="checkbox" checked={edit.captions} onChange={e => change({captions:e.target.checked})}/> Burn in captions</label>
@@ -246,10 +273,13 @@ export default function Studio() {
         {!history.length && <p>Save an edit to revisit it here.</p>}
         {history.map((v,i) => <button className={s.card} key={i} onClick={() => {
           if (dirty && !confirm('Replace unsaved changes?')) return;
-          setMoments([]);undo.current=[];redo.current=[];setEdit(v);seek(v.start);setDirty(false);setNotice('Revision loaded');
+          undo.current=[];redo.current=[];setEdit(v);seek(v.start);setDirty(false);setNotice('Revision loaded');
         }}>{new Date(v.saved!).toLocaleString()} <span>{(v.end-v.start).toFixed(1)}s · {v.portrait?'Vertical':'Original'}</span></button>)}
       </aside>
       <section>
+        <Commands edit={edit} duration={duration} id={videoId} busy={busy}
+          preview={next=>render(true,next.speech??emptyCuts,next)}
+          apply={next=>{player.current?.pause();change(next,true);seek(next.start);setNotice('Command applied · Undo to revert');}}/>
         <div className={s.stage}>
           <div className={edit.portrait?s.vertical:s.original}>
             {source && <video ref={player} controls playsInline src={source}
@@ -262,11 +292,12 @@ export default function Studio() {
                 }
                 v.currentTime=edit.start;
               }}
-              onPlay={e => {if (e.currentTarget.currentTime >= edit.end || e.currentTarget.currentTime < edit.start) seek(edit.start);}}
+              onPause={()=>{reviewEnd.current=null;}}
+              onPlay={e => {if(reviewEnd.current!==null)return; if (e.currentTarget.currentTime >= edit.end || e.currentTarget.currentTime < edit.start) seek(edit.start);}}
               onTimeUpdate={e => {
                 const v=e.currentTarget;
                 setTime(v.currentTime);
-                if (!v.paused && v.currentTime >= edit.end) v.pause();
+                if (!v.paused && v.currentTime >= (reviewEnd.current??edit.end)) v.pause();
               }}/>}
             {edit.captions && edit.design && source && <AnimatedText player={player} cues={live} design={edit.design} portrait={edit.portrait}/>}
             {edit.captions && !edit.design && active && <div className={s.subtitle} style={{color:edit.style==='Lime'?'#e8ff47':'white',background:edit.style==='Box'?'#000c':undefined}}>{active.text}</div>}
@@ -287,15 +318,28 @@ export default function Studio() {
           <button onClick={() => change({[k]:time})}>Set here</button>
         </div>)}
         {!valid && <p>Select 0.25 to 180 seconds. The out point must follow the in point.</p>}
+        {valid&&<Timeline key={'timeline-'+edit.start+'-'+edit.end} id={videoId} edit={edit} cuts={cuts} time={time} busy={busy}
+          seek={seek} change={change} preview={()=>render(true)} undo={()=>step(undo.current,redo.current)} redo={()=>step(redo.current,undo.current)}/>}
+        {valid&&<Layers id={videoId} mix={edit.mix} length={editedLength} busy={busy} apply={mix=>change({mix})} preview={()=>render(true)}/>}
         {valid&&<Pauses key={edit.start+'-'+edit.end} id={videoId} start={edit.start} end={edit.end}
-          cuts={cuts} apply={cuts=>change({cuts})} seek={seek} busy={busy} preview={()=>render(true)}/>}
+          cuts={pauses} apply={next=>{
+            const merged=combineCuts(next,speech);
+            if(merged.length>64 || outputTime(length,merged)<.249999){
+              setNotice('Keep at most 64 cuts and at least 0.25s of video.');
+              return;
+            }
+            change({cuts:next});
+          }} seek={seek} busy={busy} preview={()=>render(true)}/>}
+        {valid&&<Cleanup key={JSON.stringify([edit.start,edit.end,speech])}
+          lines={edit.lines} start={edit.start} end={edit.end} speech={speech} pauses={pauses}
+          preview={next=>render(true,next)} apply={speech=>change({speech})} play={reviewSource} busy={busy}/>}
       </section>
       <aside ref={panel}>
-        <div className={s.row}>
-          <button aria-pressed={!showStyles} onClick={()=>styles(false)}>Transcript</button>
-          <button aria-pressed={showStyles} onClick={()=>styles(true)}>Styles</button>
+        <div className={s.row+' '+s.tabs}>
+          {['Transcript','Styles','Director'].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>openTab(t)}>{t}</button>)}
         </div>
-        {showStyles ? <>
+        {tab==='Director' ? <Director project={id} lines={edit.lines} script={edit.director??''}
+          update={director=>change({director})} play={reviewSource}/> : tab==='Styles' ? <>
           <h2>Caption presets</h2>
           {profile?.design&&<button onClick={()=>change({design:profile.design!,captions:true})}>Use my style · {profile.design.font}</button>}
           {edit.design&&<RememberStyle profile={profile} design={edit.design} updated={setProfile}/>}

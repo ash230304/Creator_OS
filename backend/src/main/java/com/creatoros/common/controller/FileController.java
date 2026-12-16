@@ -2,6 +2,9 @@ package com.creatoros.common.controller;
 
 import com.creatoros.clipping.repository.ClipRepository;
 import com.creatoros.common.MediaTools;
+import com.creatoros.common.Sequence;
+import com.creatoros.common.Layers;
+import org.springframework.web.multipart.MultipartFile;
 import com.creatoros.common.AudioTimeline;
 import com.creatoros.common.AnimatedCaptions;
 import com.creatoros.common.SpeakerTrack;
@@ -96,8 +99,37 @@ public class FileController {
         }
     }
 
+    @GetMapping("/videos/{id}/frames")
+    public ApiResponse<List<Double>> frames(@PathVariable UUID id,@RequestParam double start,
+                                            @RequestParam double end) throws IOException {
+        Path input=source(id);
+        selection(input,start,end);
+        if(!renders.tryAcquire()) throw new BusinessException("Both render slots are busy. Try again shortly.");
+        try { return ApiResponse.ok(Sequence.frames(input,start,end)); }
+        finally { renders.release(); }
+    }
+
+    private Path layerFolder(UUID id){
+        return Path.of(root).toAbsolutePath().normalize().resolve("layers").resolve(id.toString());
+    }
+
+    @PostMapping("/videos/{id}/layers")
+    public ApiResponse<Layers.Asset> addLayer(@PathVariable UUID id,@RequestParam("file") MultipartFile upload) throws IOException {
+        source(id);
+        if(upload.isEmpty())throw new BusinessException("Choose a media file.");
+        UUID asset=UUID.randomUUID();
+        Path file=Files.createDirectories(layerFolder(id)).resolve(asset.toString());
+        boolean keep=false;
+        try{
+            upload.transferTo(file);
+            var info=Layers.identify(file,asset);
+            keep=true;
+            return ApiResponse.ok(info);
+        }finally{if(!keep)Files.deleteIfExists(file);}
+    }
+
     public record Edit(double start, double end, boolean portrait, String style, AnimatedCaptions.Design design, boolean normalize, Integer focus, List<Double> track,
-                       @NotNull @Size(max=50000) String subtitles, List<AudioTimeline.Cut> cuts) {}
+                       @NotNull @Size(max=50000) String subtitles, List<AudioTimeline.Cut> cuts, List<Sequence.Part> sequence, Layers.Mix mix) {}
 
     @PostMapping("/videos/{id}/export")
     public void export(@PathVariable UUID id, @Valid @RequestBody Edit edit,
@@ -106,8 +138,10 @@ public class FileController {
         double length = selection(input,edit.start,edit.end);
         var cuts=edit.cuts==null ? List.<AudioTimeline.Cut>of() : edit.cuts;
         AudioTimeline.validate(cuts,length);
+        Layers.validate(edit.mix);
+        Sequence.validate(edit.sequence,length-cuts.stream().mapToInt(c->c.to()-c.from()).sum()/100.0);
         if (!renders.tryAcquire()) throw new BusinessException("Both render slots are busy. Try again shortly.");
-        Path out = null, srt = null, commands = null;
+        Path out = null, srt = null, commands = null, assembled = null, mixed = null;
         try {
             out = Files.createTempFile("studio-", ".mp4");
             List<String> filters = new ArrayList<>();
@@ -145,13 +179,26 @@ public class FileController {
                     "-t",Double.toString(length),"-i",input.toString(),"-map","0:v:0","-map","0:a:0?",
                     "-vf",String.join(",", filters),"-c:v","libx264","-threads","3","-preset","veryfast",
                     "-pix_fmt","yuv420p","-af",(cuts.isEmpty() ? "" : AudioTimeline.audio(cuts)) + (edit.normalize ? "loudnorm=I=-16:TP=-1.5:LRA=11" : "anull"),"-ar","48000","-c:a","aac","-movflags","+faststart",out.toString()), 300);
-            MediaTools.duration(out);
+            Path result=out;
+            if(edit.sequence!=null&&!edit.sequence.isEmpty()){
+                assembled=Files.createTempFile("studio-sequence-", ".mp4");
+                Sequence.assemble(out,assembled,edit.sequence);
+                result=assembled;
+            }
+            if(edit.mix!=null){
+                mixed=Files.createTempFile("studio-mix-", ".mp4");
+                Layers.compose(result,mixed,layerFolder(id),edit.mix,edit.sequence);
+                result=mixed;
+            }
+            MediaTools.duration(result);
             response.setContentType("video/mp4");
             response.setHeader("Cache-Control","no-store");
-            response.setContentLengthLong(Files.size(out));
-            Files.copy(out, response.getOutputStream());
+            response.setContentLengthLong(Files.size(result));
+            Files.copy(result, response.getOutputStream());
         } finally {
             renders.release();
+            if (mixed != null) Files.deleteIfExists(mixed);
+            if (assembled != null) Files.deleteIfExists(assembled);
             if (out != null) Files.deleteIfExists(out);
             if (srt != null) Files.deleteIfExists(srt);
             if (commands != null) Files.deleteIfExists(commands);

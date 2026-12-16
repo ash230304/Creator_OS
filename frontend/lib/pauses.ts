@@ -24,3 +24,14 @@ export function retime(lines:TranscriptSegment[],start:number,end:number,cuts:Cu
       end:outputTime(Math.min(l.end,end)-start,cuts)}))
     .filter(l=>l.end-l.start>=.001).sort((a,b)=>a.start-b.start);
 }
+
+// Keep speech and pause selections independent until rendering.
+export function combineCuts(pauses:Cut[],speech:Cut[]){
+  const result:Cut[]=[];
+  for(const cut of [...pauses,...speech].sort((a,b)=>a.from-b.from)){
+    const last=result[result.length-1];
+    if(last && cut.from<=last.to)last.to=Math.max(last.to,cut.to);
+    else result.push({from:cut.from,to:cut.to});
+  }
+  return result;
+}

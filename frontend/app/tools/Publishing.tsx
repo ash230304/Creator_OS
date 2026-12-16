@@ -99,7 +99,7 @@ export function Planner(){
 function Fields({draft,set}:{draft:Draft,set:(d:Draft)=>void}){
   return <>
     <div className={s.row}>
-      <label>Channel<select value={draft.channel} onChange={e=>set({...draft,channel:e.target.value})}>{Object.values(channels).map(c=><option key={c}>{c}</option>)}</select></label>
+      <label>Channel<select value={draft.channel} onChange={e=>set({...draft,channel:e.target.value})}>{[...Object.values(channels),"X thread","Carousel","Hashtags"].map(c=><option key={c}>{c}</option>)}</select></label>
       <label>Planned date<input type="date" value={draft.planned||''} onChange={e=>set({...draft,planned:e.target.value||null})}/></label>
     </div>
     <label>Headline<input maxLength={300} value={draft.title} onChange={e=>set({...draft,title:e.target.value})}/></label>

@@ -50,7 +50,7 @@ export function Pauses({id,start,end,cuts,apply,seek,preview,busy}:Props){
           {[50,70,100,150,200].map(n=><option key={n} value={n}>{n/100}s</option>)}</select></label>
         <button disabled={!candidates.length} onClick={()=>apply(candidates)}>Apply {candidates.length} pauses</button>
       </div>
-      <p>{candidates.length?'Keeps 0.15s on either side. Apply to replace existing cuts.':'No matching pauses. Adjust the settings or select a different range.'}</p>
+      <p>{candidates.length?'Keeps 0.15s on either side. Apply to replace existing pause cuts.':'No matching pauses. Adjust the settings or select a different range.'}</p>
     </>}
     {(!!cuts.length||!!candidates.length)&&<>
       <div className={s.gaps}>{candidates.map(c=><div key={key(c)}>
@@ -61,7 +61,7 @@ export function Pauses({id,start,end,cuts,apply,seek,preview,busy}:Props){
         }}/>Cut {((c.to-c.from)/100).toFixed(2)}s</label>
         <button onClick={()=>seek(Math.max(start,start+c.from/100-.5))}>Go to {(start+c.from/100).toFixed(2)}s</button>
       </div>)}</div>
-      {cuts.length>0&&<><button onClick={()=>apply([])}>Clear cuts</button>
+      {cuts.length>0&&<><button onClick={()=>apply([])}>Clear pause cuts</button>
         <p>The main player shows the source. Preview cut renders the edited MP4. Changing the range resets cuts.</p></>}
     </>}
   </div>;

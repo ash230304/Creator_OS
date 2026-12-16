@@ -61,7 +61,7 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
 }
 
 /** Multipart upload — no Content-Type header (browser sets boundary automatically) */
-async function upload<T>(path: string, formData: FormData): Promise<T> {
+export async function upload<T>(path: string, formData: FormData): Promise<T> {
   const token = getToken();
   const res = await fetch(`${BASE}${path}`, {
     method: 'POST',
